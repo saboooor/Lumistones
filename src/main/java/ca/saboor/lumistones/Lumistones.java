@@ -435,10 +435,13 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (args.length >= 3 && (args[0].equals("choose") || args[0].equals("edit"))) {
             Session session = validSession(player, args[1]); if (session == null) { tell(player, "This dialog has expired. Open the waystone again."); return true; }
             if (args[0].equals("choose")) {
-                if (Set.of("filter:all", "filter:own", "filter:global", "filter:others").contains(args[2])) {
+                if (args[2].startsWith("filter:") || args[2].startsWith("sort:")) {
                     if (!permission(player, "lumistones.use") || !validSource(player, session)) return true;
-                    dialogs.destinations(player, stones.get(session.source()), session.scroll(),
-                            args[2].equals("filter:all") ? null : args[2].substring(7));
+                    boolean filtering = args[2].startsWith("filter:");
+                    String filter = filtering ? args[2].substring(7) : args.length > 3 ? args[3] : "all";
+                    String sort = filtering ? args.length > 3 ? args[3] : "default" : args[2].substring(5);
+                    if (!Dialogs.validFilter(filter) || !Dialogs.validSort(sort)) { tell(player, "Invalid destination filter or sort."); return true; }
+                    dialogs.destinations(player, stones.get(session.source()), session.scroll(), filter, sort);
                     return true;
                 }
                 try { Stone target = stones.get(UUID.fromString(args[2])); if (target != null) travel(player, session, target); } catch (IllegalArgumentException ignored) { tell(player, "Invalid destination."); }

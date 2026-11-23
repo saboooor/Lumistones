@@ -27,8 +27,28 @@ class DialogsTest {
         assertFalse(Dialogs.destinationMatches(own, player, "others"));
         assertTrue(Dialogs.destinationMatches(global.withPublicAccess(false), player, "others"));
         var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token");
-        assertEquals(List.of("own", "global", "others"), menu.actions().stream()
+        assertEquals(List.of("all default", "own default", "global default", "others default"), menu.actions().stream()
                 .map(button -> button.action().command().replace("/lumistones choose token filter:", "")).toList());
+    }
+
+    @Test void playerFiltersAndSortsKeepAllAndOwnerSelectionsDistinct() {
+        var player = java.util.UUID.randomUUID();
+        var other = java.util.UUID.randomUUID();
+        var own = new Stone(player, player, other, 0, 0, 0, "Zebra", false).withIcon("DIAMOND");
+        var theirs = new Stone(other, other, other, 0, 0, 0, "Apple", false).withIcon("TRAVEL");
+        assertTrue(Dialogs.destinationMatches(own, player, "all"));
+        assertTrue(Dialogs.destinationMatches(theirs, player, "player:" + other));
+        assertFalse(Dialogs.destinationMatches(own, player, "player:" + other));
+        assertFalse(Dialogs.validFilter("player:invalid"));
+        assertFalse(Dialogs.validSort("invalid"));
+        var owners = java.util.Map.of(player, "Alex", other, "Steve");
+        var stones = List.of(theirs, own);
+        assertEquals(List.of(own, theirs), stones.stream().sorted(Dialogs.destinationOrder(player, "player", owners)).toList());
+        assertEquals(List.of(theirs, own), stones.stream().sorted(Dialogs.destinationOrder(player, "name", owners)).toList());
+        assertEquals(List.of(own, theirs), stones.stream().sorted(Dialogs.destinationOrder(player, "icon", owners)).toList());
+        var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token", owners, "name");
+        assertEquals("All Lumistones", menu.actions().getFirst().label().toPlainText());
+        assertEquals("/lumistones choose token filter:player:" + player + " name", menu.actions().get(4).action().command());
     }
 
     @Test void ownedDestinationsSortAboveOtherGlobalStones() {

@@ -23,6 +23,8 @@ final class Dialogs {
         return new ActionButton(new TextComponent(label), action, 300, icon, description(command));
     }
     static String description(String command) {
+        if (command.contains(" filter:")) return "Browse available Lumistones by category or owner.";
+        if (command.contains(" sort:")) return "Change destination sorting while keeping the current filter.";
         if (command.contains(" forget-player")) return "Remove this player’s discovery of this Lumistone. They can activate it again by visiting; global stones remain available to everyone.";
         if (command.contains("reset")) return "Reset this Lumistone to defaults and clear its discoveries. Confirmation is required.";
         if (command.contains(" discovered-by")) return "Save the name and see who has discovered this waystone.";
@@ -50,19 +52,29 @@ final class Dialogs {
         destinations(player, source, scroll, null);
     }
     void destinations(Player player, Stone source, boolean scroll, String filter) {
+        destinations(player, source, scroll, filter, "default");
+    }
+    void destinations(Player player, Stone source, boolean scroll, String filter, String sort) {
         if (!plugin.worldEnabled(player.getWorld())) { player.sendMessage(plugin.error("Waystones are disabled in this world.")); return; }
         Lumistones.Session session = plugin.session(player, source, scroll);
         DialogBase base = base(source == null ? "Warp Scroll" : source.name(), "Choose a waystone you have visited and activated." + (plugin.getConfig().getLong("teleport.warmup-seconds") > 0 ? " Stay still during the teleport warmup." : ""));
         List<ActionButton> actions = new ArrayList<>();
-        List<Stone> available = plugin.stones.values().stream().sorted(destinationOrder(player.getUniqueId()))
+        List<Stone> available = plugin.stones.values().stream()
                 .filter(target -> plugin.listed(player, target) && plugin.worldEnabled(target.location().getWorld()))
                 .filter(target -> source == null || !source.id().equals(target.id()))
                 .filter(target -> plugin.getConfig().getBoolean("teleport.cross-world") || target.world().equals(player.getWorld().getUID())).toList();
-        if (available.size() > 16 && filter == null) {
-            plugin.showDialog(player, destinationCategories(base, session.token().toString()));
+        Map<UUID, String> owners = new HashMap<>();
+        for (Stone stone : available) owners.computeIfAbsent(stone.owner(), Dialogs::ownerName);
+        available = available.stream().sorted(destinationOrder(player.getUniqueId(), sort, owners)).toList();
+        if (filter == null && available.size() > 16 || "categories".equals(filter)) {
+            plugin.showDialog(player, destinationCategories(base, session.token().toString(), owners, sort));
             return;
         }
-        if (filter != null) actions.add(button("Back", "/lumistones choose " + session.token() + " filter:all", false, Icon.CLOSE));
+        String selected = filter == null ? "all" : filter;
+        String prefix = "/lumistones choose " + session.token();
+        actions.add(button("Filter Lumistones", prefix + " filter:categories " + sort, false, Icon.HOME));
+        String nextSort = switch (sort) { case "player" -> "name"; case "name" -> "icon"; default -> "player"; };
+        actions.add(button("Sort by: " + sort + " · Next: " + nextSort, prefix + " sort:" + nextSort + " " + selected, false, Icon.INFO));
         for (Stone target : available) {
             if (filter != null && !destinationMatches(target, player.getUniqueId(), filter)) continue;
             if (!plugin.listed(player, target) || !plugin.worldEnabled(target.location().getWorld()) || source != null && source.id().equals(target.id())) continue;
@@ -74,29 +86,61 @@ final class Dialogs {
             actions.add(new ActionButton(destinationRow(plugin.getConfig(), target, target.location().getWorld().getName(), cost, target.world().equals(player.getWorld().getUID())),
                     new Action("/lumistones choose " + session.token() + " " + target.id(), false), 300, target.icon(), "Owner: " + ownerName + ". Select this destination to teleport there." + (cost.levels() > 0 || cost.money() > 0 ? " Travel costs are charged after a successful teleport." : ""), owner, ownerName).withSprite(target.customSprite()));
         }
-        if (actions.isEmpty() || filter != null && actions.size() == 1) actions.add(button("No destinations available", "/lumistones close", false));
+        if (actions.size() == 2) actions.add(button("No destinations available", "/lumistones close", false));
         plugin.showDialog(player, menu(base, actions));
     }
     static MultiActionDialog worldDiscoveryRequired() {
         return menu(base("World discovery required", "You need to discover this world before travelling there with Lumistones. Visit it through a portal or another route first."), List.of(button("OK", "/lumistones close", false, Icon.CLOSE)));
     }
-    static MultiActionDialog destinationCategories(DialogBase base, String token) {
-        String prefix = "/lumistones choose " + token + " filter:";
-        return menu(base, List.of(button("Own Lumistones", prefix + "own", false, Icon.HOME),
-                button("Global Lumistones", prefix + "global", false, Icon.SHARED),
-                button("Others’ Lumistones", prefix + "others", false, Icon.OWNER)));
+    static String ownerName(UUID owner) {
+        if (owner.equals(new UUID(0, 0))) return "Naturally generated";
+        String name = org.bukkit.Bukkit.getOfflinePlayer(owner).getName();
+        return name == null || name.isBlank() ? owner.toString() : name;
     }
+    static MultiActionDialog destinationCategories(DialogBase base, String token) {
+        return destinationCategories(base, token, Map.of(), "default");
+    }
+    static MultiActionDialog destinationCategories(DialogBase base, String token, Map<UUID, String> owners, String sort) {
+        String prefix = "/lumistones choose " + token + " filter:";
+        List<ActionButton> actions = new ArrayList<>();
+        actions.add(button("All Lumistones", prefix + "all " + sort, false, Icon.TRAVEL));
+        actions.add(button("Own Lumistones", prefix + "own " + sort, false, Icon.HOME));
+        actions.add(button("Global Lumistones", prefix + "global " + sort, false, Icon.SHARED));
+        actions.add(button("Others’ Lumistones", prefix + "others " + sort, false, Icon.OWNER));
+        owners.entrySet().stream().sorted(Map.Entry.<UUID, String>comparingByValue(String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(Map.Entry.comparingByKey())).forEach(owner ->
+                actions.add(button(owner.getValue() + "’s Lumistones", prefix + "player:" + owner.getKey() + " " + sort, false, Icon.OWNER)));
+        return menu(base, actions);
+    }
+    static boolean validFilter(String filter) {
+        if (Set.of("all", "own", "global", "others", "categories").contains(filter)) return true;
+        if (!filter.startsWith("player:")) return false;
+        try { UUID.fromString(filter.substring(7)); return true; }
+        catch (IllegalArgumentException ignored) { return false; }
+    }
+    static boolean validSort(String sort) { return Set.of("default", "player", "name", "icon").contains(sort); }
     static boolean destinationMatches(Stone stone, UUID player, String filter) {
         return switch (filter) {
+            case "all" -> true;
             case "own" -> stone.owner().equals(player);
             case "global" -> stone.publicAccess();
             case "others" -> !stone.owner().equals(player) && !stone.publicAccess();
-            default -> false;
+            default -> filter.startsWith("player:") && stone.owner().toString().equals(filter.substring(7));
         };
     }
     static Comparator<Stone> destinationOrder(UUID player) {
         return Comparator.comparing((Stone stone) -> !stone.owner().equals(player))
                 .thenComparing(Comparator.comparing(Stone::publicAccess).reversed()).thenComparing(Stone::name);
+    }
+    static Comparator<Stone> destinationOrder(UUID player, String sort, Map<UUID, String> owners) {
+        Comparator<Stone> names = Comparator.comparing(Stone::name, String.CASE_INSENSITIVE_ORDER).thenComparing(Stone::id);
+        return switch (sort) {
+            case "player" -> Comparator.comparing((Stone stone) -> owners.getOrDefault(stone.owner(), stone.owner().toString()), String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing(Stone::owner).thenComparing(names);
+            case "name" -> names;
+            case "icon" -> Comparator.comparing((Stone stone) -> stone.customSprite() == null ? stone.icon().name() : stone.customSprite().stored(), String.CASE_INSENSITIVE_ORDER).thenComparing(names);
+            default -> destinationOrder(player).thenComparing(Stone::id);
+        };
     }
     static TextComponent destinationRow(org.bukkit.configuration.Configuration config, Stone stone, String world, Cost cost, boolean sameWorld) {
         TextComponent main = destinationLabel(config, stone.name(), world, cost, true);
