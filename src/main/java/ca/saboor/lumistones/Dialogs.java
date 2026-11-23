@@ -67,27 +67,33 @@ final class Dialogs {
         for (Stone stone : available) owners.computeIfAbsent(stone.owner(), Dialogs::ownerName);
         available = available.stream().sorted(destinationOrder(player.getUniqueId(), sort, owners)).toList();
         if (filter == null && available.size() > 16 || "categories".equals(filter)) {
-            plugin.showDialog(player, destinationCategories(base, session.token().toString(), owners, sort));
+            Map<UUID, List<ActionButton>> destinations = new HashMap<>();
+            for (Stone target : available) destinations.computeIfAbsent(target.owner(), ignored -> new ArrayList<>())
+                    .add(destinationButton(player, target, scroll, session.token().toString()));
+            plugin.showDialog(player, destinationCategories(base, session.token().toString(), owners, sort, destinations));
             return;
         }
         String selected = filter == null ? "all" : filter;
         String prefix = "/lumistones choose " + session.token();
-        actions.add(button("Filter Lumistones", prefix + " filter:categories " + sort, false, Icon.HOME));
+        actions.add(button("Back", prefix + " filter:categories " + sort, false, Icon.HOME));
         String nextSort = switch (sort) { case "player" -> "name"; case "name" -> "icon"; default -> "player"; };
-        actions.add(button("Sort by: " + sort + " · Next: " + nextSort, prefix + " sort:" + nextSort + " " + selected, false, Icon.INFO));
+        actions.add(button("Sort by: " + sort, prefix + " sort:" + nextSort + " " + selected, false, Icon.INFO));
         for (Stone target : available) {
             if (filter != null && !destinationMatches(target, player.getUniqueId(), filter)) continue;
             if (!plugin.listed(player, target) || !plugin.worldEnabled(target.location().getWorld()) || source != null && source.id().equals(target.id())) continue;
             if (!plugin.getConfig().getBoolean("teleport.cross-world") && !target.world().equals(player.getWorld().getUID())) continue;
-            UUID owner = target.owner().equals(new UUID(0, 0)) ? null : target.owner();
-            String ownerName = owner == null ? "Naturally generated" : org.bukkit.Bukkit.getOfflinePlayer(owner).getName();
-            if (ownerName == null) ownerName = owner.toString();
-            Cost cost = plugin.travelCost(player, target, scroll);
-            actions.add(new ActionButton(destinationRow(plugin.getConfig(), target, target.location().getWorld().getName(), cost, target.world().equals(player.getWorld().getUID())),
-                    new Action("/lumistones choose " + session.token() + " " + target.id(), false), 300, target.icon(), "Owner: " + ownerName + ". Select this destination to teleport there." + (cost.levels() > 0 || cost.money() > 0 ? " Travel costs are charged after a successful teleport." : ""), owner, ownerName).withSprite(target.customSprite()));
+            actions.add(destinationButton(player, target, scroll, session.token().toString()));
         }
         if (actions.size() == 2) actions.add(button("No destinations available", "/lumistones close", false));
         plugin.showDialog(player, menu(base, actions));
+    }
+    private ActionButton destinationButton(Player player, Stone target, boolean scroll, String token) {
+        UUID owner = target.owner().equals(new UUID(0, 0)) ? null : target.owner();
+        String ownerName = owner == null ? "Naturally generated" : org.bukkit.Bukkit.getOfflinePlayer(owner).getName();
+        if (ownerName == null) ownerName = owner.toString();
+        Cost cost = plugin.travelCost(player, target, scroll);
+        return new ActionButton(destinationRow(plugin.getConfig(), target, target.location().getWorld().getName(), cost, target.world().equals(player.getWorld().getUID())),
+                new Action("/lumistones choose " + token + " " + target.id(), false), 300, target.icon(), "Owner: " + ownerName + ". Select this destination to teleport there." + (cost.levels() > 0 || cost.money() > 0 ? " Travel costs are charged after a successful teleport." : ""), owner, ownerName).withSprite(target.customSprite());
     }
     static MultiActionDialog worldDiscoveryRequired() {
         return menu(base("World discovery required", "You need to discover this world before travelling there with Lumistones. Visit it through a portal or another route first."), List.of(button("OK", "/lumistones close", false, Icon.CLOSE)));
@@ -101,15 +107,31 @@ final class Dialogs {
         return destinationCategories(base, token, Map.of(), "default");
     }
     static MultiActionDialog destinationCategories(DialogBase base, String token, Map<UUID, String> owners, String sort) {
+        return destinationCategories(base, token, owners, sort, Map.of());
+    }
+    static MultiActionDialog destinationCategories(DialogBase base, String token, Map<UUID, String> owners, String sort,
+                                                   Map<UUID, List<ActionButton>> destinations) {
         String prefix = "/lumistones choose " + token + " filter:";
         List<ActionButton> actions = new ArrayList<>();
         actions.add(button("All Lumistones", prefix + "all " + sort, false, Icon.TRAVEL));
+        actions.add(new ActionButton(new TextComponent(" "), null, 1, null, ""));
         actions.add(button("Own Lumistones", prefix + "own " + sort, false, Icon.HOME));
         actions.add(button("Global Lumistones", prefix + "global " + sort, false, Icon.SHARED));
         actions.add(button("Others’ Lumistones", prefix + "others " + sort, false, Icon.OWNER));
         owners.entrySet().stream().sorted(Map.Entry.<UUID, String>comparingByValue(String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(Map.Entry.comparingByKey())).forEach(owner ->
-                actions.add(button(owner.getValue() + "’s Lumistones", prefix + "player:" + owner.getKey() + " " + sort, false, Icon.OWNER)));
+                .thenComparing(Map.Entry.comparingByKey())).forEach(owner -> {
+                    List<ActionButton> stones = destinations.getOrDefault(owner.getKey(), List.of());
+                    if (stones.size() > 1) {
+                        if (actions.size() == 5) actions.add(new ActionButton(new TextComponent(" "), null, 1, null, ""));
+                        boolean natural = owner.getKey().equals(new UUID(0, 0));
+                        Component head = natural ? null : Component.object(ObjectContents.playerHead(owner.getKey()))
+                                .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(Component.text("Owner: " + owner.getValue())));
+                        actions.add(new ActionButton(new TextComponent(natural ? "Naturally generated Lumistones" : owner.getValue() + "’s Lumistones",
+                                        null, null, null, head),
+                                new Action(prefix + "player:" + owner.getKey() + " " + sort, false), 300,
+                                natural ? Icon.NATURE : null, "Browse this owner’s available Lumistones."));
+                    }
+                });
         return menu(base, actions);
     }
     static boolean validFilter(String filter) {

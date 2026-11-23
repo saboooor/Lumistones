@@ -152,7 +152,7 @@ final class DialogView {
                 : value.label().beforeIcon().append(Component.text(" ")).append(text);
     }
     static io.papermc.paper.registry.data.dialog.ActionButton button(ActionButton value) {
-        var action = value.action().dynamic() ? DialogAction.commandTemplate(value.action().command()) : DialogAction.staticAction(ClickEvent.runCommand(value.action().command()));
+        var action = value.action() == null ? null : value.action().dynamic() ? DialogAction.commandTemplate(value.action().command()) : DialogAction.staticAction(ClickEvent.runCommand(value.action().command()));
         return io.papermc.paper.registry.data.dialog.ActionButton.create(buttonLabel(value), Component.text(value.lore()), value.width(), action);
     }
 }

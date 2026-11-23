@@ -40,7 +40,7 @@ final class BedrockForms {
             Class<?> genericBuilder = type("org.geysermc.cumulus.form.util.FormBuilder");
             Object builder = formClass.getMethod("builder").invoke(null);
             genericBuilder.getMethod("title", String.class).invoke(builder, dialog.getBase().title().toPlainText());
-            List<ActionButton> buttons = new ArrayList<>(dialog.actions());
+            List<ActionButton> buttons = new ArrayList<>(dialog.actions().stream().filter(button -> button.action() != null).toList());
             buttons.add(dialog.exit());
             if (!custom) {
                 StringBuilder content = new StringBuilder();

@@ -27,7 +27,7 @@ class DialogsTest {
         assertFalse(Dialogs.destinationMatches(own, player, "others"));
         assertTrue(Dialogs.destinationMatches(global.withPublicAccess(false), player, "others"));
         var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token");
-        assertEquals(List.of("all default", "own default", "global default", "others default"), menu.actions().stream()
+        assertEquals(List.of("all default", "own default", "global default", "others default"), menu.actions().stream().filter(button -> button.action() != null)
                 .map(button -> button.action().command().replace("/lumistones choose token filter:", "")).toList());
     }
 
@@ -48,7 +48,30 @@ class DialogsTest {
         assertEquals(List.of(own, theirs), stones.stream().sorted(Dialogs.destinationOrder(player, "icon", owners)).toList());
         var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token", owners, "name");
         assertEquals("All Lumistones", menu.actions().getFirst().label().toPlainText());
-        assertEquals("/lumistones choose token filter:player:" + player + " name", menu.actions().get(4).action().command());
+        assertEquals(5, menu.actions().size());
+        assertNull(menu.actions().get(1).action());
+    }
+
+    @Test void ownerCategoriesStartWithHeadsAndOmitSingleDestinations() {
+        var alex = java.util.UUID.randomUUID();
+        var steve = java.util.UUID.randomUUID();
+        var single = new ActionButton(new TextComponent("Steve’s home"),
+                new Action("/lumistones choose token destination", false), 300, Icon.HOME, "Travel", steve, "Steve");
+        var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token",
+                java.util.Map.of(alex, "Alex", steve, "Steve"), "name",
+                java.util.Map.of(alex, List.of(single, single), steve, List.of(single)));
+        var category = menu.actions().get(6);
+        assertNull(menu.actions().get(1).action());
+        assertNull(menu.actions().get(5).action());
+        assertNull(category.owner());
+        assertNull(category.icon());
+        assertEquals("/lumistones choose token filter:player:" + alex + " name", category.action().command());
+        var label = DialogView.buttonLabel(category);
+        var head = assertInstanceOf(ObjectComponent.class, label);
+        assertEquals(alex, assertInstanceOf(net.kyori.adventure.text.object.PlayerHeadObjectContents.class, head.contents()).id());
+        assertEquals(7, menu.actions().size());
+        assertFalse(menu.actions().contains(single));
+        assertTrue(BedrockForms.buttonLabel(category).contains("Alex"));
     }
 
     @Test void ownedDestinationsSortAboveOtherGlobalStones() {
