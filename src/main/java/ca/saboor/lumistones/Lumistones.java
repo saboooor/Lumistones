@@ -97,9 +97,21 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (type.equals("waystone")) meta.setEnchantmentGlintOverride(getConfig().getBoolean("waystones.item-glint", true));
         meta.getPersistentDataContainer().set(itemKey, PersistentDataType.STRING, type); item.setItemMeta(meta); return item;
     }
-    private Material itemBody(ItemStack stack) {
-        String value = stack.getItemMeta().getPersistentDataContainer().get(new NamespacedKey(this, "body_block"), PersistentDataType.STRING);
-        return value == null ? Material.POLISHED_ANDESITE : bodyMaterial(value);
+    private StoneData placementData(ItemStack item, Block block, Player player) {
+        var tags = item.getItemMeta().getPersistentDataContainer();
+        UUID world = block.getWorld().getUID();
+        String encoded = tags.get(new NamespacedKey(this, "stone_data"), PersistentDataType.STRING);
+        if (encoded != null) {
+            StoneData saved = StoneData.decode(encoded, world, block.getX(), block.getY(), block.getZ());
+            if (!isBlock(saved.stone().bodyBlock())) throw new IllegalArgumentException("Invalid saved body block");
+            return saved;
+        }
+        String body = tags.get(new NamespacedKey(this, "body_block"), PersistentDataType.STRING);
+        UUID id = UUID.randomUUID();
+        Stone stone = new Stone(id, player.getUniqueId(), world, block.getX(), block.getY(), block.getZ(),
+                WaystoneNames.forStone(id), getConfig().getBoolean("waystones.private-by-default", false),
+                body == null ? Material.POLISHED_ANDESITE : bodyMaterial(body), anchorHeight());
+        return new StoneData(stone, Set.of());
     }
     private ItemStack bodyItem(Material material) { return colorItem(item("waystone"), material); }
     ItemStack savedItem(Stone stone) {
@@ -178,32 +190,26 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (!isItem(event.getItemInHand(), "waystone")) return;
         Player player = event.getPlayer(); Block block = event.getBlockPlaced();
         if (!worldEnabled(block.getWorld())) { event.setCancelled(true); tell(player, "Waystones are disabled in this world."); return; }
-        if (block.getY() + clearanceHeight() - 1 >= block.getWorld().getMaxHeight() || !permission(player, "lumistones.place") || !block.getRelative(0, -1, 0).getType().isSolid() || !clearAbove(block) || occupied(block) != null) {
-            event.setCancelled(true); tell(player, "You need solid ground and " + clearanceHeight() + " clear blocks of space."); return;
+        if (!permission(player, "lumistones.place")) { event.setCancelled(true); tell(player, "You cannot place waystones."); return; }
+        StoneData placement;
+        try { placement = placementData(event.getItemInHand(), block, player); }
+        catch (IllegalArgumentException exception) { event.setCancelled(true); tell(player, "This lumistone has invalid saved data."); return; }
+        Stone placedStone = placement.stone();
+        int clearance = Math.max(3, placedStone.anchorHeight());
+        if (block.getY() + clearance > block.getWorld().getMaxHeight() || !block.getRelative(0, -1, 0).getType().isSolid()
+                || !clearAbove(block, clearance) || occupied(block) != null) {
+            event.setCancelled(true); tell(player, "You need solid ground and " + clearance + " clear blocks of space."); return;
         }
         if (tooClose(block.getLocation())) { event.setCancelled(true); tell(player, "Waystones must be at least " + minimumDistance() + " blocks apart."); return; }
-        // Placement uses the item's real block event; a mineable wall supports the display model.
-        UUID id = UUID.randomUUID();
-        Stone stone = new Stone(id, player.getUniqueId(), block.getWorld().getUID(), block.getX(), block.getY(), block.getZ(), WaystoneNames.forStone(id), getConfig().getBoolean("waystones.private-by-default", false), itemBody(event.getItemInHand()), anchorHeight());
-        String encoded = event.getItemInHand().getItemMeta().getPersistentDataContainer().get(new NamespacedKey(this, "stone_data"), PersistentDataType.STRING);
-        StoneData restored;
-        try { restored = encoded == null ? null : StoneData.decode(encoded, block.getWorld().getUID(), block.getX(), block.getY(), block.getZ()); }
-        catch (IllegalArgumentException exception) { event.setCancelled(true); tell(player, "This lumistone has invalid saved data."); return; }
-        if (restored != null) stone = restored.stone();
-        if (stones.containsKey(stone.id()) || placing.containsKey(stone.id())) { event.setCancelled(true); tell(player, "This lumistone is already placed."); return; }
-        if (stone.anchorHeight() > anchorHeight()) {
-            if (block.getY() + stone.anchorHeight() - 1 >= block.getWorld().getMaxHeight()) { event.setCancelled(true); return; }
-            for (int dy = 1; dy < stone.anchorHeight(); dy++) if (!block.getRelative(0, dy, 0).isEmpty()) { event.setCancelled(true); tell(player, "The saved lumistone needs more clear space."); return; }
-        }
-        Stone placedStone = stone;
-        placing.put(stone.id(), stone);
+        if (stones.containsKey(placedStone.id()) || placing.containsKey(placedStone.id())) { event.setCancelled(true); tell(player, "This lumistone is already placed."); return; }
+        placing.put(placedStone.id(), placedStone);
         Material placedMaterial = event.getItemInHand().getType();
         Bukkit.getScheduler().runTask(this, () -> {
             placing.remove(placedStone.id());
             if (event.isCancelled() || block.getType() != placedMaterial) return;
             createAnchors(placedStone);
             stones.put(placedStone.id(), placedStone);
-            if (restored != null) for (UUID discoverer : restored.discoverers()) discoveries.computeIfAbsent(discoverer, ignored -> new HashSet<>()).add(placedStone.id());
+            for (UUID discoverer : placement.discoverers()) discoveries.computeIfAbsent(discoverer, ignored -> new HashSet<>()).add(placedStone.id());
             discoveries.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(placedStone.id());
             save();
             model.spawn(placedStone); if (player.isOnline()) dialogs.manage(player, placedStone);
@@ -225,8 +231,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     }
     int anchorHeight() { return Math.max(1, Math.min(16, getConfig().getInt("waystones.anchor-height", 2))); }
     int clearanceHeight() { return Math.max(3, anchorHeight()); }
-    private boolean clearAbove(Block block) {
-        for (int dy = 1; dy < clearanceHeight(); dy++) if (!block.getRelative(0, dy, 0).isEmpty()) return false;
+    private boolean clearAbove(Block block, int clearance) {
+        for (int dy = 1; dy < clearance; dy++) if (!block.getRelative(0, dy, 0).isEmpty()) return false;
         return true;
     }
     void createAnchors(Stone stone) {
