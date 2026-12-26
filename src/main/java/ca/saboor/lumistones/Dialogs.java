@@ -10,6 +10,8 @@ import java.util.*;
 
 final class Dialogs {
     private final Lumistones plugin;
+    private static final int DESTINATIONS_PER_PAGE = 16;
+
     Dialogs(Lumistones plugin) { this.plugin = plugin; }
     static DialogBase base(String title, String message) {
         return new DialogBase(new TextComponent(title))
@@ -55,6 +57,9 @@ final class Dialogs {
         destinations(player, source, scroll, filter, "default");
     }
     void destinations(Player player, Stone source, boolean scroll, String filter, String sort) {
+        destinations(player, source, scroll, filter, sort, 1);
+    }
+    void destinations(Player player, Stone source, boolean scroll, String filter, String sort, int requestedPage) {
         if (!plugin.worldEnabled(player.getWorld())) { player.sendMessage(plugin.error("Waystones are disabled in this world.")); return; }
         Lumistones.Session session = plugin.session(player, source, scroll);
         DialogBase base = base(source == null ? "Warp Scroll" : source.name(), "Choose a waystone you have visited and activated." + (plugin.getConfig().getLong("teleport.warmup-seconds") > 0 ? " Stay still during the teleport warmup." : ""));
@@ -78,6 +83,20 @@ final class Dialogs {
         actions.add(button("Back", prefix + " filter:categories " + sort, false, Icon.HOME));
         String nextSort = switch (sort) { case "player" -> "name"; case "name" -> "icon"; default -> "player"; };
         actions.add(button("Sort by: " + sort, prefix + " sort:" + nextSort + " " + selected, false, Icon.INFO));
+        if (available.size() > DESTINATIONS_PER_PAGE && !selected.equals("all")) {
+            UUID playerId = player.getUniqueId();
+            available = available.stream().filter(stone -> destinationMatches(stone, playerId, selected)).toList();
+        }
+        int pages = Math.max(1, Math.ceilDiv(available.size(), DESTINATIONS_PER_PAGE));
+        int page = Math.clamp(requestedPage, 1, pages);
+        String pageCommand = prefix + " filter:" + selected + " " + sort + " ";
+        if (pages > 1) {
+            String summary = available.size() + " destinations · Page " + page + " of " + pages;
+            base.body(List.of(base.body().getFirst(), new PlainMessageBody(new TextComponent(summary), 350)));
+            int end = page == pages ? available.size() : page * DESTINATIONS_PER_PAGE;
+            available = available.subList((page - 1) * DESTINATIONS_PER_PAGE, end);
+        }
+        if (page > 1) actions.add(button("Previous page", pageCommand + (page - 1), false, Icon.BOOK));
         for (Stone target : available) {
             if (filter != null && !destinationMatches(target, player.getUniqueId(), filter)) continue;
             if (!plugin.listed(player, target) || !plugin.worldEnabled(target.location().getWorld()) || source != null && source.id().equals(target.id())) continue;
@@ -85,6 +104,7 @@ final class Dialogs {
             actions.add(destinationButton(player, target, scroll, session.token().toString()));
         }
         if (actions.size() == 2) actions.add(button("No destinations available", "/lumistones close", false));
+        if (page < pages) actions.add(button("Next page", pageCommand + (page + 1), false, Icon.BOOK));
         plugin.showDialog(player, menu(base, actions));
     }
     private ActionButton destinationButton(Player player, Stone target, boolean scroll, String token) {
