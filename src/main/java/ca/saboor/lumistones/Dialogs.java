@@ -211,8 +211,7 @@ final class Dialogs {
         return new TextComponent(plain, cost > 0 ? cost : null, text);
     }
     static String worldSprite(org.bukkit.configuration.Configuration config, String world) {
-        var aliases = config.getConfigurationSection("enabled-worlds");
-        Object configured = aliases == null ? null : aliases.getValues(true).get(world + ".sprite");
+        Object configured = Lumistones.worldSetting(config, world, ".sprite");
         String sprite = configured instanceof String value ? value : switch (world) {
             case "world" -> "minecraft:item/compass_16";
             case "world_nether" -> "minecraft:item/nether_star";
@@ -224,13 +223,9 @@ final class Dialogs {
         catch (net.kyori.adventure.key.InvalidKeyException exception) { return null; }
     }
     static String worldAlias(org.bukkit.configuration.Configuration config, String world) {
-        var aliases = config.getConfigurationSection("enabled-worlds");
-        if (aliases != null) {
-            var values = aliases.getValues(true);
-            Object value = values.get(world + ".name");
-            if (value == null) value = values.get(world); // Support the previous string-only aliases.
-            if (value instanceof String alias && !alias.isBlank()) return alias;
-        }
+        Object value = Lumistones.worldSetting(config, world, ".name");
+        if (value == null) value = Lumistones.worldSetting(config, world, ""); // Legacy string aliases.
+        if (value instanceof String alias && !alias.isBlank()) return alias;
         return switch (world) {
             case "world" -> "Overworld";
             case "world_nether" -> "Nether";

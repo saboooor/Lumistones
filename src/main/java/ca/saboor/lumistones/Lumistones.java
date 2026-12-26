@@ -170,8 +170,15 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                 || player.getWorld().getUID().equals(world) || worldDiscoveries.visited(player.getUniqueId(), world);
     }
     static boolean worldEnabled(org.bukkit.configuration.Configuration config, String world) {
+        return worldSetting(config, world, "") != null;
+    }
+    static Object worldSetting(org.bukkit.configuration.Configuration config, String world, String suffix) {
         var worlds = config.getConfigurationSection("enabled-worlds");
-        return worlds != null && worlds.getValues(true).containsKey(world);
+        if (worlds == null || world.isEmpty()) return null;
+        // An empty path segment can resolve to its parent section in Bukkit.
+        if (world.startsWith(".") || world.endsWith(".") || world.contains("..")) return null;
+        String path = world + suffix;
+        return config.options().copyDefaults() ? worlds.get(path) : worlds.get(path, null);
     }
     boolean worldEnabled(World world) { return world != null && worldEnabled(getConfig(), world.getName()); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void place(BlockPlaceEvent event) {
