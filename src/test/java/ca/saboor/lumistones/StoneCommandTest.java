@@ -55,4 +55,12 @@ class StoneCommandTest {
         assertNull(plugin.findStone(""));
         assertEquals(home, plugin.findStone(home.id().toString().substring(0, 8)));
     }
+
+    @Test void multipleCaseInsensitiveMatchesNeverFallBackToASubstring() {
+        plugin.stones.put(home.id(), home.named("River Bank"));
+        plugin.stones.put(base.id(), base.named("Rıver Bank"));
+        doNothing().when(plugin).pickup(any(), any());
+        plugin.onCommand(player, null, "ls", new String[]{"remove", "river", "bank"});
+        verify(plugin, never()).pickup(any(), any());
+    }
 }

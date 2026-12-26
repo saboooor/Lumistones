@@ -666,6 +666,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     Stone findStone(String input) {
         if (input.isBlank()) return null;
         List<Stone> matches = stones.values().stream().filter(stone -> stone.id().toString().equalsIgnoreCase(input) || stone.name().equalsIgnoreCase(input)).toList();
+        if (matches.size() > 1) return null;
         if (matches.size() == 1) return matches.getFirst();
         matches = stones.values().stream().filter(stone -> stone.id().toString().startsWith(input.toLowerCase(Locale.ROOT)) || stone.name().toLowerCase(Locale.ROOT).contains(input.toLowerCase(Locale.ROOT))).toList();
         return matches.size() == 1 ? matches.getFirst() : null;
