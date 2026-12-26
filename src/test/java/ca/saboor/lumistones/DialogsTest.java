@@ -46,20 +46,16 @@ class DialogsTest {
         assertEquals(List.of(own, theirs), stones.stream().sorted(Dialogs.destinationOrder(player, "player", owners)).toList());
         assertEquals(List.of(theirs, own), stones.stream().sorted(Dialogs.destinationOrder(player, "name", owners)).toList());
         assertEquals(List.of(own, theirs), stones.stream().sorted(Dialogs.destinationOrder(player, "icon", owners)).toList());
-        var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token", owners, "name");
+        var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token", java.util.Map.of(), "name");
         assertEquals("All Lumistones", menu.actions().getFirst().label().toPlainText());
         assertEquals(5, menu.actions().size());
         assertNull(menu.actions().get(1).action());
     }
 
-    @Test void ownerCategoriesStartWithHeadsAndOmitSingleDestinations() {
+    @Test void ownerCategoriesStartWithHeadsAndPreserveSorting() {
         var alex = java.util.UUID.randomUUID();
-        var steve = java.util.UUID.randomUUID();
-        var single = new ActionButton(new TextComponent("Steve’s home"),
-                new Action("/lumistones choose token destination", false), 300, Icon.HOME, "Travel", steve, "Steve");
         var menu = Dialogs.destinationCategories(Dialogs.base("Travel", "Choose"), "token",
-                java.util.Map.of(alex, "Alex", steve, "Steve"), "name",
-                java.util.Map.of(alex, List.of(single, single), steve, List.of(single)));
+                java.util.Map.of(alex, "Alex"), "name");
         var category = menu.actions().get(6);
         assertNull(menu.actions().get(1).action());
         assertNull(menu.actions().get(5).action());
@@ -70,7 +66,6 @@ class DialogsTest {
         var head = assertInstanceOf(ObjectComponent.class, label);
         assertEquals(alex, assertInstanceOf(net.kyori.adventure.text.object.PlayerHeadObjectContents.class, head.contents()).id());
         assertEquals(7, menu.actions().size());
-        assertFalse(menu.actions().contains(single));
         assertTrue(BedrockForms.buttonLabel(category).contains("Alex"));
     }
 
