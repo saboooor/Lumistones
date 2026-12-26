@@ -5,6 +5,8 @@ from unittest.mock import patch
 import base64
 import zipfile
 import tempfile
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 import yaml
@@ -87,6 +89,78 @@ class ConverterTests(unittest.TestCase):
             import_model(bb, output)
             position = yaml.safe_load(output.read_text())['parts']['test']['translation']
             self.assertAlmostEqual(position[0], 0); self.assertAlmostEqual(position[1], 1)
+
+    def run_converter(self, *args):
+        script = Path(__file__).resolve().with_name('blockbench_model.py')
+        return subprocess.run([sys.executable, '-B', script, *args], text=True, capture_output=True)
+
+    def test_check_reads_bundled_model_without_creating_or_changing_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            model = root / 'model.bbmodel'
+            original = (Path(__file__).resolve().parents[1] / 'model.bbmodel').read_bytes()
+            model.write_bytes(original)
+            result = self.run_converter('check', model)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('8 exported parts', result.stdout)
+            self.assertEqual([model], list(root.iterdir()))
+            self.assertEqual(original, model.read_bytes())
+
+    def test_check_and_import_reject_the_same_invalid_parts_before_writing(self):
+        cube = {'name': 'base [block:STONE]', 'from': [0, 0, 0], 'to': [16, 16, 16]}
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / 'model.bbmodel', Path(folder) / 'model.yml'
+            output.write_text('label: {scale: 0.3}\n')
+            for change, expected in [
+                    ({'from': [0, 1]}, 'from'), ({'rotation': [0, False, 0]}, 'rotation'),
+                    ({'origin': [0, float('nan'), 0]}, 'origin'), ({'to': [0.00000001, 16, 16]}, 'scale'),
+                    ({'to': [5761, 16, 16]}, 'scale'), ({'origin': [3000, 0, 0], 'rotation': [0, 180, 0]}, 'translation'),
+                    ({'name': 'base [block:AIR]'}, 'air'), ({'name': 'gem [item:DIAMOND:2147483648]'}, '32-bit')]:
+                with self.subTest(change=change):
+                    source.write_text(json.dumps({'elements': [{**cube, **change}]}))
+                    result = self.run_converter('check', source)
+                    self.assertEqual(1, result.returncode)
+                    self.assertIn(expected, result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    with self.assertRaisesRegex(ValueError, expected):
+                        import_model(source, output)
+                    self.assertEqual('label: {scale: 0.3}\n', output.read_text())
+
+    def test_check_validates_groups_and_counts_only_exported_cubes(self):
+        model = {'elements': [{'export': False}, {'name': 'STONE', 'from': [-5760, 0, 0], 'to': [0, 16, 16]}]}
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'model.bbmodel'
+            source.write_text(json.dumps(model))
+            result = self.run_converter('check', source)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('1 exported part.', result.stdout)
+            model['groups'] = [{'rotation': [0, 45, 0]}]
+            source.write_text(json.dumps(model))
+            result = self.run_converter('check', source)
+            self.assertEqual(1, result.returncode)
+            self.assertIn('Rotated groups', result.stderr)
+
+    def test_check_rejects_an_output_path_and_conversions_still_require_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'untouched.yml'
+            for args in [('check', 'missing.bbmodel', output), ('check', 'missing.bbmodel', '--client-jar'),
+                         ('export', 'missing.yml'), ('import', 'missing.bbmodel')]:
+                self.assertEqual(2, self.run_converter(*args).returncode)
+            self.assertFalse(output.exists())
+
+    def test_import_preserves_existing_settings_and_rejects_invalid_yaml_roots(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, output = Path(folder) / 'model.bbmodel', Path(folder) / 'out.yml'
+            source.write_text(json.dumps({'elements': [{'name': 'STONE', 'from': [0, 0, 0], 'to': [1, 1, 1]}]}))
+            output.write_text('label: {scale: 0.3}\nrunes: {enabled: false}\n')
+            import_model(source, output)
+            saved = yaml.safe_load(output.read_text())
+            self.assertEqual({'scale': 0.3}, saved['label'])
+            self.assertEqual({'enabled': False}, saved['runes'])
+            output.write_text('[]')
+            with self.assertRaisesRegex(ValueError, 'mapping'):
+                import_model(source, output)
+            self.assertEqual('[]', output.read_text())
 
     def test_rotated_groups_reject_without_overwriting_output(self):
         with tempfile.TemporaryDirectory() as folder:
