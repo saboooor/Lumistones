@@ -177,6 +177,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void place(BlockPlaceEvent event) {
         if (!isItem(event.getItemInHand(), "waystone")) return;
         Player player = event.getPlayer(); Block block = event.getBlockPlaced();
+        if (pendingAt(block)) { event.setCancelled(true); tell(player, "A waystone is being placed here."); return; }
         if (!worldEnabled(block.getWorld())) { event.setCancelled(true); tell(player, "Waystones are disabled in this world."); return; }
         if (block.getY() + clearanceHeight() - 1 >= block.getWorld().getMaxHeight() || !permission(player, "lumistones.place") || !block.getRelative(0, -1, 0).getType().isSolid() || !clearAbove(block) || occupied(block) != null) {
             event.setCancelled(true); tell(player, "You need solid ground and " + clearanceHeight() + " clear blocks of space."); return;
@@ -200,7 +201,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         Material placedMaterial = event.getItemInHand().getType();
         Bukkit.getScheduler().runTask(this, () -> {
             placing.remove(placedStone.id());
-            if (event.isCancelled() || block.getType() != placedMaterial) return;
+            if (event.isCancelled() || !event.canBuild() || block.getType() != placedMaterial) return;
             createAnchors(placedStone);
             stones.put(placedStone.id(), placedStone);
             if (restored != null) for (UUID discoverer : restored.discoverers()) discoveries.computeIfAbsent(discoverer, ignored -> new HashSet<>()).add(placedStone.id());
@@ -372,7 +373,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                 Location location = stone.location().add(dx + .5, dy, dz + .5);
                 if (location.getY() <= world.getMinHeight() || location.getY() + 1 >= world.getMaxHeight() || !world.getWorldBorder().isInside(location)) continue;
                 Block feet = location.getBlock(), head = feet.getRelative(0, 1, 0), floor = feet.getRelative(0, -1, 0);
-                if (!feet.isEmpty() || !head.isEmpty() || !floor.getType().isSolid() || hazardous(floor.getType()) || occupied(feet) != null || occupied(head) != null) continue;
+                if (!feet.isEmpty() || !head.isEmpty() || !floor.getType().isSolid() || hazardous(floor.getType()) || reserved(feet) || reserved(head)) continue;
                 location.setYaw(player.getLocation().getYaw()); location.setPitch(player.getLocation().getPitch()); return location;
             }
         }
@@ -389,6 +390,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     @EventHandler(priority = EventPriority.MONITOR) public void chunkLoad(ChunkLoadEvent event) { model.reconcile(event.getChunk()); }
     @EventHandler public void worldLoad(WorldLoadEvent event) { for (Chunk chunk : event.getWorld().getLoadedChunks()) model.reconcile(chunk); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void breakStone(BlockBreakEvent event) {
+        if (pendingAt(event.getBlock())) { event.setCancelled(true); return; }
         Stone stone = anchorAt(event.getBlock().getLocation()); if (stone == null) return;
         if (retrieving.contains(event.getPlayer().getUniqueId())) return;
         if (!owner(event.getPlayer(), stone)) {
@@ -410,14 +412,26 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         });
     }
     void remove(Stone stone) { model.remove(stone); stones.remove(stone.id()); discoveries.values().forEach(ids -> ids.remove(stone.id())); save(); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void protectSpace(BlockPlaceEvent event) { if (occupied(event.getBlockPlaced()) != null && !isItem(event.getItemInHand(), "waystone")) event.setCancelled(true); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void piston(BlockPistonExtendEvent event) { if (event.getBlocks().stream().anyMatch(block -> occupied(block) != null || occupied(block.getRelative(event.getDirection())) != null)) event.setCancelled(true); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void piston(BlockPistonRetractEvent event) { if (event.getBlocks().stream().anyMatch(block -> occupied(block) != null || occupied(block.getRelative(event.getDirection())) != null)) event.setCancelled(true); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void explode(EntityExplodeEvent event) { event.blockList().removeIf(block -> occupied(block) != null); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void explode(BlockExplodeEvent event) { event.blockList().removeIf(block -> occupied(block) != null); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void burn(BlockBurnEvent event) { if (occupied(event.getBlock()) != null) event.setCancelled(true); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void fade(BlockFadeEvent event) { if (occupied(event.getBlock()) != null) event.setCancelled(true); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void fluid(BlockFromToEvent event) { if (occupied(event.getBlock()) != null || occupied(event.getToBlock()) != null) event.setCancelled(true); }
+    // Reserve the future stack until the placement callback installs its anchors.
+    private boolean pendingAt(Block block) {
+        if (placing.isEmpty()) return false;
+        UUID world = block.getWorld().getUID();
+        int x = block.getX(), y = block.getY(), z = block.getZ();
+        for (Stone stone : placing.values()) {
+            if (stone.world().equals(world) && stone.x() == x && stone.z() == z
+                    && y >= stone.y() && y < stone.y() + Math.max(3, stone.anchorHeight())) return true;
+        }
+        return false;
+    }
+    private boolean reserved(Block block) { return occupied(block) != null || pendingAt(block); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void protectSpace(BlockPlaceEvent event) { if (reserved(event.getBlockPlaced()) && !isItem(event.getItemInHand(), "waystone")) event.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void piston(BlockPistonExtendEvent event) { if (event.getBlocks().stream().anyMatch(block -> reserved(block) || reserved(block.getRelative(event.getDirection())))) event.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void piston(BlockPistonRetractEvent event) { if (event.getBlocks().stream().anyMatch(block -> reserved(block) || reserved(block.getRelative(event.getDirection())))) event.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void explode(EntityExplodeEvent event) { event.blockList().removeIf(this::reserved); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void explode(BlockExplodeEvent event) { event.blockList().removeIf(this::reserved); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void burn(BlockBurnEvent event) { if (reserved(event.getBlock())) event.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void fade(BlockFadeEvent event) { if (reserved(event.getBlock())) event.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void fluid(BlockFromToEvent event) { if (reserved(event.getBlock()) || reserved(event.getToBlock())) event.setCancelled(true); }
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 1 && args[0].equalsIgnoreCase("reload") && permission(sender, "lumistones.reload")) {
             reloadConfig(); boolean modelReloaded = model.reload(); recipes(); flightZones.reload(); bedrockForms.refresh(); for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks()) model.reconcile(chunk); sender.sendMessage(modelReloaded ? "Lumistones configuration and model reloaded." : "Configuration reloaded; model.yml is invalid, keeping the previous model. Check the console."); return true;

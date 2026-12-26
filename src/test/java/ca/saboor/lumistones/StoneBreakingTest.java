@@ -25,6 +25,7 @@ class StoneBreakingTest {
         stone = new Stone(UUID.randomUUID(), player.getUniqueId(), world.getUID(), 0, 64, 0, "Home", false);
         set("stones", new LinkedHashMap<>(Map.of(stone.id(), stone)));
         set("retrieving", new HashSet<UUID>());
+        set("placing", new HashMap<UUID, Stone>());
         doReturn("Denied").when(plugin).info(anyString());
     }
     private void set(String name, Object value) throws Exception {
