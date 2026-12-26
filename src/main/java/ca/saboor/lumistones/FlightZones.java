@@ -377,9 +377,11 @@ final class FlightZones implements Listener {
             .findFirst();
     }
 
-    private List<FlightZone> sortedZones() {
+    private List<FlightZone> sortedZones(Location at) {
         return zones.values().stream()
-            .sorted(Comparator.comparing(zone -> zone.name.toLowerCase(Locale.ROOT)))
+            .filter(zone -> at == null || zone.contains(at))
+            .sorted(Comparator.comparing((FlightZone zone) -> zone.name, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(zone -> zone.id))
             .toList();
     }
 
@@ -476,15 +478,16 @@ final class FlightZones implements Listener {
             case "edit" -> { if (sender instanceof Player player) editCommand(player, args); }
             case "give" -> giveCommand(sender);
             case "list" -> listCommand(sender);
+            case "here" -> hereCommand(sender);
             case "remove", "delete" -> removeCommand(sender, args);
             case "tp", "teleport" -> teleportCommand(sender, args);
-            default -> sender.sendMessage(plugin.error("Usage: /lumistones flightzone <give|list|remove|tp>"));
+            default -> sender.sendMessage(plugin.error("Usage: /lumistones flightzone <give|list|here|remove|tp>"));
         }
     }
 
     List<String> tabComplete(String[] args) {
         if (args.length == 2) {
-            return Stream.of("give", "list", "remove", "tp")
+            return Stream.of("give", "list", "here", "remove", "tp")
                 .filter(value -> value.startsWith(args[1].toLowerCase(Locale.ROOT)))
                 .toList();
         }
@@ -504,7 +507,7 @@ final class FlightZones implements Listener {
     }
 
     private void listCommand(CommandSender sender) {
-        List<FlightZone> all = sortedZones();
+        List<FlightZone> all = sortedZones(null);
         if (all.isEmpty()) {
             sender.sendMessage(plugin.error("No flight zones exist."));
             return;
@@ -517,6 +520,26 @@ final class FlightZones implements Listener {
                 zone.id + " - " + zone.name + " (" + zone.width + "x" + zone.height + ") at "
                     + zone.block.x() + ", " + zone.block.y() + ", " + zone.block.z() + " in " + worldName
                 );
+        }
+    }
+
+    private void hereCommand(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(plugin.error("Only players can check flight zones here. Use /lumistones flightzone list."));
+            return;
+        }
+        Location location = player.getLocation();
+        List<FlightZone> matches = sortedZones(location);
+        if (matches.isEmpty()) {
+            player.sendMessage(plugin.info("No flight zones cover your position."));
+            return;
+        }
+        player.sendMessage(plugin.info("Flight zones here in " + location.getWorld().getName() + " (inclusive block ranges)"));
+        for (FlightZone zone : matches) {
+            player.sendMessage(zone.id + " - " + zone.name + " (owner " + zone.ownerName + ")"
+                + " · X " + zone.minX() + " to " + (zone.minX() + zone.width - 1)
+                + ", Y " + zone.minY() + " to " + zone.topBlockY()
+                + ", Z " + zone.minZ() + " to " + (zone.minZ() + zone.width - 1));
         }
     }
 

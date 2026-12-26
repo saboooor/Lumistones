@@ -56,6 +56,45 @@ class FlightZonesTest {
         when(player.getAllowFlight()).thenReturn(true); when(player.getLocation()).thenReturn(new Location(world, 100, 64, 0)); update(recovered);
         verify(player).setAllowFlight(false); assertTrue(this.<Set<UUID>>field(recovered, "pendingRevoke").isEmpty());
     }
+    @Test void hereListsAllOverlappingPlotsInThisWorldWithInclusiveBounds() throws Exception {
+        when(plugin.permission(player, FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        when(plugin.info(anyString())).thenAnswer(call -> call.getArgument(0));
+        when(world.getName()).thenReturn("Build");
+        var plots = this.<Map<String, FlightZones.FlightZone>>field(zones, "zones");
+        plots.put("alpha", new FlightZones.FlightZone("alpha", "Build Plot", UUID.randomUUID(), "Alex",
+                new Lumistones.BlockKey(world.getUID(), -1, 64, 1), 3, 2));
+        plots.put("other", new FlightZones.FlightZone("other", "Remote", UUID.randomUUID(), "Steve",
+                new Lumistones.BlockKey(UUID.randomUUID(), 0, 64, 0), 4, 5));
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            zones.handleCommand(player, new String[]{"fz", "HERE"});
+            bukkit.verifyNoInteractions();
+        }
+        var order = inOrder(player);
+        order.verify(player).sendMessage("Flight zones here in Build (inclusive block ranges)");
+        order.verify(player).sendMessage("alpha - Build Plot (owner Alex) · X -2 to 0, Y 63 to 64, Z 0 to 2");
+        order.verify(player).sendMessage("plot - Build Plot (owner Owner) · X -1 to 2, Y 63 to 67, Z -1 to 2");
+        verify(player, times(3)).sendMessage(anyString());
+        verify(player, never()).setAllowFlight(anyBoolean());
+        assertTrue(this.<Map<UUID, String>>field(zones, "granted").isEmpty());
+    }
+    @Test void hereReportsAnEmptyPositionAtTheExcludedUpperEdge() {
+        when(plugin.permission(player, FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        when(plugin.info(anyString())).thenAnswer(call -> call.getArgument(0));
+        when(player.getLocation()).thenReturn(new Location(world, 0, 68, 0));
+        zones.handleCommand(player, new String[]{"flightzone", "here"});
+        verify(player).sendMessage("No flight zones cover your position.");
+        assertEquals(List.of("here"), zones.tabComplete(new String[]{"fz", "He"}));
+    }
+    @Test void hereRequiresAnInGameAdministrator() {
+        when(plugin.error(anyString())).thenAnswer(call -> call.getArgument(0));
+        zones.handleCommand(player, new String[]{"fz", "here"});
+        verify(player).sendMessage("You do not have permission to manage flight zones.");
+        verify(player, never()).getLocation();
+        var console = mock(org.bukkit.command.CommandSender.class);
+        when(plugin.permission(console, FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        zones.handleCommand(console, new String[]{"flightzone", "here"});
+        verify(console).sendMessage(contains("/lumistones flightzone list"));
+    }
     @Test void widthAndHeightUseHalfOpenBoundsAndMatchWorld() throws Exception {
         var zone = this.<Map<String, FlightZones.FlightZone>>field(zones, "zones").get("plot");
         assertTrue(zone.contains(new Location(world, -1, 63, -1))); assertTrue(zone.contains(new Location(world, 2.99, 67.99, 2.99)));
