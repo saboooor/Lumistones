@@ -147,6 +147,38 @@ class PendingWaystoneTest {
         assertEquals(List.of(adjacent, remote), affected);
     }
 
+    @Test void aSecondPlacedBlockCannotEnterThePendingColumn() {
+        start();
+        var adjacent = at(67);
+        when(adjacent.getX()).thenReturn(-1);
+        var first = mock(BlockState.class);
+        var second = mock(BlockState.class);
+        when(first.getBlock()).thenReturn(adjacent);
+        var top = at(67);
+        when(second.getBlock()).thenReturn(top);
+        var placement = new BlockMultiPlaceEvent(List.of(first, second), adjacent,
+                mock(ItemStack.class), player, true, EquipmentSlot.HAND);
+        plugin.protectSpace(placement);
+        assertTrue(placement.isCancelled());
+    }
+
+    @Test void anEmptyPistonStillExtendsItsHeadIntoThePendingColumn() {
+        start();
+        var adjacent = at(67);
+        when(adjacent.getX()).thenReturn(-1);
+        var east = org.bukkit.block.BlockFace.EAST;
+        var top = at(67);
+        when(adjacent.getRelative(east)).thenReturn(top);
+        var event = new BlockPistonExtendEvent(adjacent, List.of(), east);
+        plugin.piston(event);
+        assertTrue(event.isCancelled());
+        var above = at(68);
+        when(adjacent.getRelative(east)).thenReturn(above);
+        var clear = new BlockPistonExtendEvent(adjacent, List.of(), east);
+        plugin.piston(clear);
+        assertFalse(clear.isCancelled());
+    }
+
     @Test void finalBuildDenialReleasesSpaceWithoutCreatingTheStone() {
         start().setBuild(false);
         queued.getFirst().run();

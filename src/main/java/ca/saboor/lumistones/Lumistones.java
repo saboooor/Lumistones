@@ -424,8 +424,18 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         return false;
     }
     private boolean reserved(Block block) { return occupied(block) != null || pendingAt(block); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void protectSpace(BlockPlaceEvent event) { if (reserved(event.getBlockPlaced()) && !isItem(event.getItemInHand(), "waystone")) event.setCancelled(true); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void piston(BlockPistonExtendEvent event) { if (event.getBlocks().stream().anyMatch(block -> reserved(block) || reserved(block.getRelative(event.getDirection())))) event.setCancelled(true); }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void protectSpace(BlockPlaceEvent event) {
+        boolean overlaps = event instanceof BlockMultiPlaceEvent multi
+                ? multi.getReplacedBlockStates().stream().anyMatch(state -> reserved(state.getBlock()))
+                : reserved(event.getBlockPlaced());
+        if (overlaps && !isItem(event.getItemInHand(), "waystone")) event.setCancelled(true);
+    }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void piston(BlockPistonExtendEvent event) {
+        // The moving head is absent from the list of blocks pushed by the piston.
+        if (reserved(event.getBlock().getRelative(event.getDirection())) || event.getBlocks().stream()
+                .anyMatch(block -> reserved(block) || reserved(block.getRelative(event.getDirection()))))
+            event.setCancelled(true);
+    }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void piston(BlockPistonRetractEvent event) { if (event.getBlocks().stream().anyMatch(block -> reserved(block) || reserved(block.getRelative(event.getDirection())))) event.setCancelled(true); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void explode(EntityExplodeEvent event) { event.blockList().removeIf(this::reserved); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void explode(BlockExplodeEvent event) { event.blockList().removeIf(this::reserved); }
