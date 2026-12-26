@@ -47,6 +47,8 @@ class DistanceSortTest {
             var a = stone(1, home, 0, 64, 0, "A");
             var b = stone(2, home, -10, 64, 20, "B");
             assertEquals(List.of(a, b), List.of(b, a).stream().sorted(Dialogs.destinationOrder(viewer, "distance", Map.of())).toList());
+            bukkit.verify(() -> Bukkit.getPlayer(viewer));
+            bukkit.verifyNoMoreInteractions();
         }
     }
     @Test void sortCycleKeepsTheSelectedFilterAndDestinationActions() throws Exception {
