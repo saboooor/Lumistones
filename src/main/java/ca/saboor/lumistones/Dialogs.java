@@ -76,7 +76,12 @@ final class Dialogs {
         String selected = filter == null ? "all" : filter;
         String prefix = "/lumistones choose " + session.token();
         actions.add(button("Back", prefix + " filter:categories " + sort, false, Icon.HOME));
-        String nextSort = switch (sort) { case "player" -> "name"; case "name" -> "icon"; default -> "player"; };
+        String nextSort = switch (sort) {
+            case "player" -> "name";
+            case "name" -> "icon";
+            case "icon" -> "distance";
+            default -> "player";
+        };
         actions.add(button("Sort by: " + sort, prefix + " sort:" + nextSort + " " + selected, false, Icon.INFO));
         for (Stone target : available) {
             if (filter != null && !destinationMatches(target, player.getUniqueId(), filter)) continue;
@@ -140,7 +145,7 @@ final class Dialogs {
         try { UUID.fromString(filter.substring(7)); return true; }
         catch (IllegalArgumentException ignored) { return false; }
     }
-    static boolean validSort(String sort) { return Set.of("default", "player", "name", "icon").contains(sort); }
+    static boolean validSort(String sort) { return Set.of("default", "player", "name", "icon", "distance").contains(sort); }
     static boolean destinationMatches(Stone stone, UUID player, String filter) {
         return switch (filter) {
             case "all" -> true;
@@ -161,6 +166,17 @@ final class Dialogs {
                     .thenComparing(Stone::owner).thenComparing(names);
             case "name" -> names;
             case "icon" -> Comparator.comparing((Stone stone) -> stone.customSprite() == null ? stone.icon().name() : stone.customSprite().stored(), String.CASE_INSENSITIVE_ORDER).thenComparing(names);
+            case "distance" -> {
+                Player viewer = org.bukkit.Bukkit.getPlayer(player);
+                if (viewer == null) yield names;
+                var origin = viewer.getLocation();
+                UUID world = origin.getWorld().getUID();
+                yield Comparator.comparingDouble((Stone stone) -> {
+                    if (!world.equals(stone.world())) return Double.POSITIVE_INFINITY;
+                    double dx = stone.x() - origin.getX(), dy = stone.y() - origin.getY(), dz = stone.z() - origin.getZ();
+                    return dx * dx + dy * dy + dz * dz;
+                }).thenComparing(names);
+            }
             default -> destinationOrder(player).thenComparing(Stone::id);
         };
     }
