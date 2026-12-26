@@ -22,12 +22,22 @@ class StoneDataTest {
     @Test void corruptMetadataIsRejected() {
         assertThrows(IllegalArgumentException.class, () -> StoneData.decode("id: bad", UUID.randomUUID(), 0, 0, 0));
     }
+    @Test void shortenedUuidsCannotChangeAnItemsIdentityOrAccessList() {
+        UUID world = UUID.randomUUID(), discoverer = UUID.randomUUID();
+        var stone = new Stone(UUID.randomUUID(), UUID.randomUUID(), world, 1, 64, 2, "Home", true);
+        String encoded = new StoneData(stone, Set.of(discoverer)).encode();
+        for (UUID id : List.of(stone.id(), stone.owner(), discoverer)) {
+            String bad = encoded.replace(id.toString(), "1-2-3-4-5");
+            assertThrows(IllegalArgumentException.class, () -> StoneData.decode(bad, world, 0, 64, 0));
+        }
+    }
     @Test void malformedPortableFieldsCannotSilentlyChangeOnPlacement() {
         UUID world = UUID.randomUUID();
         var original = new Stone(UUID.randomUUID(), UUID.randomUUID(), world, 1, 64, 2, "Home", true);
         String encoded = new StoneData(original, Set.of()).encode();
         for (String bad : List.of(encoded.replace("name: Home", "name: ''"), encoded.replace("height: 2", "height: 17"),
-                encoded.replace("private: true", "private: invalid"), encoded.replace("discoverers: []", "discoverers: [{}]"))) {
+                encoded.replace("private: true", "private: invalid"), encoded.replace("discoverers: []", "discoverers: [{}]"),
+                encoded.replace("head: false", "head: wrong"), encoded.replace("icon: TRAVEL", "icon: []"))) {
             assertNotEquals(encoded, bad);
             assertThrows(IllegalArgumentException.class, () -> StoneData.decode(bad, world, 0, 64, 0));
         }
