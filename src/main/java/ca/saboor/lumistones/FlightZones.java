@@ -238,8 +238,8 @@ final class FlightZones implements Listener {
     private void tick() {
         long now = System.currentTimeMillis();
         fallGrace.values().removeIf(expiry -> expiry < now);
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            updatePlayer(player);
+        if (!zones.isEmpty() || !granted.isEmpty() || !pendingRevoke.isEmpty()) {
+            for (Player player : Bukkit.getOnlinePlayers()) updatePlayer(player);
         }
         if (grantsDirty) {
             grantsDirty = false;
@@ -259,24 +259,26 @@ final class FlightZones implements Listener {
             return;
         }
 
-        FlightZone zone = zoneAt(player.getLocation());
+        String current = granted.get(id);
+        FlightZone zone = current == null ? null : zones.get(current);
+        Location location = player.getLocation();
+        if (zone == null || !zone.contains(location)) zone = zoneAt(location);
         if (zone != null && plugin.permission(player, PERMISSION_FLY)) {
             boolean recovered = pendingRevoke.remove(id);
-            if (recovered) grantsDirty = true;
-            String current = granted.get(id);
+            boolean canFly = player.getAllowFlight();
             if (current == null) {
-                if (!recovered && player.getAllowFlight()) {
+                if (!recovered && canFly) {
                     // Flight from another source (rank perk, /fly). Leave it alone.
                     return;
                 }
                 granted.put(id, zone.id);
-                grantsDirty = true;
+                // The file records outstanding player IDs, regardless of their current zone.
+                if (!recovered) grantsDirty = true;
                 announce(player, plugin.success("Flight enabled inside " + zone.name + "."));
             } else if (!current.equals(zone.id)) {
                 granted.put(id, zone.id);
-                grantsDirty = true;
             }
-            if (!player.getAllowFlight()) {
+            if (!canFly) {
                 player.setAllowFlight(true);
             }
             return;
