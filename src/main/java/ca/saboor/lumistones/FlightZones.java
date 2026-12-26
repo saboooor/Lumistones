@@ -557,8 +557,14 @@ final class FlightZones implements Listener {
             player.sendMessage(plugin.error("That flight zone is not available."));
             return;
         }
-        player.teleport(new Location(world, zone.block.x() + 0.5, zone.block.y() + 1.0, zone.block.z() + 0.5,
-            player.getLocation().getYaw(), player.getLocation().getPitch()));
+        Location from = player.getLocation();
+        Location destination = new Location(world, zone.block.x() + 0.5, zone.block.y() + 1.0, zone.block.z() + 0.5,
+            from.getYaw(), from.getPitch());
+        if (plugin.unsafeMarkerLanding(destination)) {
+            player.sendMessage(plugin.error("There is no safe landing above that flight zone marker."));
+            return;
+        }
+        if (!player.teleport(destination)) player.sendMessage(plugin.error("Teleport was cancelled."));
     }
 
     // --- Config / storage ---------------------------------------------------------------------

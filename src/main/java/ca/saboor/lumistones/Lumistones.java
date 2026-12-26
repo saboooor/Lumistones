@@ -370,13 +370,24 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
             for (int dy : new int[]{0, 1, -1, 2, -2}) {
                 Location location = stone.location().add(dx + .5, dy, dz + .5);
-                if (location.getY() <= world.getMinHeight() || location.getY() + 1 >= world.getMaxHeight() || !world.getWorldBorder().isInside(location)) continue;
+                if (outsideLandingBounds(location)) continue;
                 Block feet = location.getBlock(), head = feet.getRelative(0, 1, 0), floor = feet.getRelative(0, -1, 0);
                 if (!feet.isEmpty() || !head.isEmpty() || !floor.getType().isSolid() || hazardous(floor.getType()) || occupied(feet) != null || occupied(head) != null) continue;
                 location.setYaw(player.getLocation().getYaw()); location.setPitch(player.getLocation().getPitch()); return location;
             }
         }
         return null;
+    }
+    private boolean outsideLandingBounds(Location location) {
+        World world = location.getWorld();
+        return world == null || location.getY() <= world.getMinHeight() || location.getY() + 1 >= world.getMaxHeight()
+                || !world.getWorldBorder().isInside(location);
+    }
+    boolean unsafeMarkerLanding(Location location) {
+        if (outsideLandingBounds(location)) return true;
+        Block feet = location.getBlock(), marker = feet.getRelative(0, -1, 0);
+        return !feet.isEmpty() || !feet.getRelative(0, 1, 0).isEmpty()
+                || !marker.isSolid() || marker.isPassable() || hazardous(marker.getType());
     }
     private boolean hazardous(Material material) { return material == Material.MAGMA_BLOCK || material == Material.CACTUS || material == Material.CAMPFIRE || material == Material.SOUL_CAMPFIRE || material == Material.POWDER_SNOW; }
     private void cancel(Player player) { BukkitTask task = pending.remove(player.getUniqueId()); if (task != null) { task.cancel(); tell(player, "Teleport interrupted."); } }
