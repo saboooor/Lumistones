@@ -62,7 +62,7 @@ Aliases: `/lumistone`, `/ls`.
 | Command | Purpose | Permission |
 | --- | --- | --- |
 | `/lumistones` | Open available destinations | `lumistones.use` |
-| `/lumistones list` | List available IDs, names, privacy | `lumistones.use` |
+| `/lumistones list [query]` | List available IDs, names, and privacy. Filter by part of a name or the start of an ID. | `lumistones.use` |
 | `/lumistones tp <id>` | Travel to an available destination | `lumistones.use` |
 | `/lumistones rename <name>` | Rename the stone you are looking at | Owner or `lumistones.admin` |
 | `/lumistones private <id> <true\|false>` | Toggle owner-only access | Owner or `lumistones.admin` |
@@ -72,6 +72,8 @@ Aliases: `/lumistone`, `/ls`.
 | `/lumistones flightzone give\|list\|remove <id>\|tp <id>` | Admin flight markers | `lumistones.flightzone.admin` |
 
 `lumistones.use`, `lumistones.place`, and `lumistones.flightzone.fly` default to true. Administration permissions default to operators. `lumistones.admin` grants administration and ownership overrides unless an individual permission is explicitly denied.
+
+Use `/ls list north gate` to find all available names containing “north gate” or `/ls list a1b2` to look up an ID prefix. Searches ignore case and accept spaces without quotes. Players see only stones available in their normal list. The server console can search all registered stones.
 
 ID/name resolution accepts full UUIDs, unique UUID prefixes, and unique names. Ambiguous matches are rejected. Menu callbacks use player-specific expiring tokens, and ownership/access is rechecked server-side. Internal `choose`, `edit`, `close`, and `flightzone edit` commands support the menus. Vanilla clients may show their standard command-confirmation prompt for Java dialog actions.
 
