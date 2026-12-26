@@ -589,7 +589,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         String sub = args[0].toLowerCase(Locale.ROOT);
         if (Set.of("tp", "teleport").contains(sub) && args.length > 1) {
             if (!getConfig().getBoolean("teleport.command-travel", false)) { tell(player, "Command travel is disabled. Click a waystone or use a warp scroll."); return true; }
-            Stone target = findStone(args[1]);
+            Stone target = findStone(String.join(" ", Arrays.copyOfRange(args, 1, args.length)));
             if (target == null) tell(player, "No unique available waystone matched that ID or name.");
             else travel(player, session(player, null, false), target);
         } else if (sub.equals("rename") && args.length > 1) {
@@ -597,12 +597,15 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             if (stone == null || !owner(player, stone)) tell(player, "Look at a waystone you own.");
             else rename(player, stone, String.join(" ", Arrays.copyOfRange(args, 1, args.length)));
         } else if (sub.equals("private") && args.length > 2) {
-            Stone stone = findStone(args[1]);
+            String privacy = args[args.length - 1];
+            Stone stone = findStone(String.join(" ", Arrays.copyOfRange(args, 1, args.length - 1)));
             if (stone == null || !owner(player, stone)) tell(player, "You cannot manage that waystone.");
-            else if (!Set.of("true", "false").contains(args[2].toLowerCase(Locale.ROOT))) tell(player, "Use true or false for privacy.");
-            else { Stone updated = stone.visibility(Boolean.parseBoolean(args[2])); stones.put(stone.id(), updated); model.refresh(updated); save(); }
+            else if (!Set.of("true", "false").contains(privacy.toLowerCase(Locale.ROOT))) tell(player, "Use true or false for privacy.");
+            else { Stone updated = stone.visibility(Boolean.parseBoolean(privacy)); stones.put(stone.id(), updated); model.refresh(updated); save(); }
         } else if (Set.of("remove", "delete").contains(sub) && args.length > 1) {
-            Stone stone = findStone(args[1]); if (stone != null) pickup(player, stone);
+            Stone stone = findStone(String.join(" ", Arrays.copyOfRange(args, 1, args.length)));
+            if (stone == null) tell(player, "No unique waystone matched that ID or name.");
+            else pickup(player, stone);
         } else tell(player, "/lumistones list | tp <id> | rename <name> | private <id> <true|false> | remove <id> | flightzone | reload");
         return true;
     }
@@ -619,7 +622,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             stones.values().stream().filter(stone -> !(sender instanceof Player player) || known(player, stone)).map(stone -> stone.id().toString()).forEach(choices::add);
         } else if (args.length == 2 && args[0].equalsIgnoreCase("give") && permission(sender, "lumistones.give")) Bukkit.getOnlinePlayers().stream().map(Player::getName).forEach(choices::add);
         else if (args.length == 3 && args[0].equalsIgnoreCase("give") && permission(sender, "lumistones.give")) choices.addAll(List.of("waystone", "scroll"));
-        else if (args.length == 3 && args[0].equalsIgnoreCase("private")) choices.addAll(List.of("true", "false"));
+        else if (args.length >= 3 && args[0].equalsIgnoreCase("private")) choices.addAll(List.of("true", "false"));
         return choices.stream().filter(value -> value.toLowerCase(Locale.ROOT).startsWith(args[args.length - 1].toLowerCase(Locale.ROOT))).toList();
     }
     boolean permission(CommandSender sender, String permission) {
@@ -661,6 +664,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             if (!(sender instanceof Player player) || known(player, stone)) sender.sendMessage(info(stone.id() + " - " + stone.name() + " (" + (stone.privateAccess() ? "private" : stone.publicAccess() ? "global" : "local") + ")"));
     }
     Stone findStone(String input) {
+        if (input.isBlank()) return null;
         List<Stone> matches = stones.values().stream().filter(stone -> stone.id().toString().equalsIgnoreCase(input) || stone.name().equalsIgnoreCase(input)).toList();
         if (matches.size() == 1) return matches.getFirst();
         matches = stones.values().stream().filter(stone -> stone.id().toString().startsWith(input.toLowerCase(Locale.ROOT)) || stone.name().toLowerCase(Locale.ROOT).contains(input.toLowerCase(Locale.ROOT))).toList();
