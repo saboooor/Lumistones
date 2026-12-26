@@ -401,13 +401,26 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (retrieving.contains(event.getPlayer().getUniqueId())) return;
         Stone stone = anchorAt(event.getBlock().getLocation());
         if (stone == null || !owner(event.getPlayer(), stone)) return;
+        boolean dropItem = event.getPlayer().getGameMode() != GameMode.CREATIVE;
         // Wait for vanilla to remove the block and every protection listener to finish.
         getServer().getScheduler().runTask(this, () -> {
-            if (event.isCancelled() || !event.getBlock().getType().isAir() || !stone.equals(stones.get(stone.id()))) return;
-            ItemStack retrieved = event.getPlayer().getGameMode() == GameMode.CREATIVE ? null : savedItem(stone);
-            clearAnchors(stone); remove(stone);
-            if (retrieved != null) event.getBlock().getWorld().dropItemNaturally(event.getBlock().getLocation().add(.5, .5, .5), retrieved);
+            if (event.isCancelled()) return;
+            Stone current = currentPlacement(stone);
+            if (current == null) return;
+            Material remaining = event.getBlock().getType();
+            // A waterlogged wall leaves a water source behind when mined.
+            if (!isAir(remaining) && remaining != Material.WATER) return;
+            ItemStack retrieved = dropItem ? savedItem(current) : null;
+            clearAnchors(current); remove(current);
+            if (retrieved != null) event.getBlock().getWorld().dropItemNaturally(current.location().add(.5, .5, .5), retrieved);
         });
+    }
+    private Stone currentPlacement(Stone original) {
+        Stone current = stones.get(original.id());
+        if (current == null || !current.world().equals(original.world()) || !current.owner().equals(original.owner())
+                || current.x() != original.x() || current.y() != original.y() || current.z() != original.z()
+                || current.anchorHeight() != original.anchorHeight()) return null;
+        return current;
     }
     void remove(Stone stone) { model.remove(stone); stones.remove(stone.id()); discoveries.values().forEach(ids -> ids.remove(stone.id())); save(); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void protectSpace(BlockPlaceEvent event) { if (occupied(event.getBlockPlaced()) != null && !isItem(event.getItemInHand(), "waystone")) event.setCancelled(true); }
@@ -675,11 +688,13 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     void pickup(Player player, Stone stone) {
         if (!owner(player, stone) || !stones.containsKey(stone.id()) || stone.location().getWorld() == null) return;
         Block block = stone.location().getBlock(); BlockBreakEvent event = new BlockBreakEvent(block, player);
-        retrieving.add(player.getUniqueId());
+        if (!retrieving.add(player.getUniqueId())) return;
         try { Bukkit.getPluginManager().callEvent(event); } finally { retrieving.remove(player.getUniqueId()); }
         if (event.isCancelled()) { tell(player, "You cannot remove a waystone here."); return; }
-        ItemStack retrieved = savedItem(stone);
-        clearAnchors(stone); remove(stone);
+        Stone current = currentPlacement(stone);
+        if (current == null) return;
+        ItemStack retrieved = savedItem(current);
+        clearAnchors(current); remove(current);
         player.getInventory().addItem(retrieved).values().forEach(extra -> player.getWorld().dropItemNaturally(player.getLocation(), extra));
     }
     int minimumDistance() { return Math.max(0, getConfig().getInt("minimum-distance-blocks", 64)); }
