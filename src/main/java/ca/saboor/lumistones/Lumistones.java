@@ -345,19 +345,26 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (getConfig().getLong("teleport.warmup-seconds") > 0) tell(player, "Travelling to " + target.name() + "… Stay still.");
         BukkitTask task = Bukkit.getScheduler().runTaskLater(this, () -> {
             pending.remove(player.getUniqueId());
-            if (!player.isOnline() || player.isInsideVehicle() || player.isGliding() || !stones.containsKey(target.id()) || !permission(player, "lumistones.use") || !validSource(player, session) || player.getWorld() != start.getWorld() || player.getLocation().distanceSquared(start) > .04 || !known(player, stones.get(target.id()))) { tell(player, "Teleport cancelled."); return; }
-            if (!getConfig().getBoolean("teleport.cross-world") && !target.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
-            if (!worldEnabled(target.location().getWorld())) { tell(player, "The destination world is disabled."); return; }
-            Location destination = safeLanding(target, player);
+            // A retrieved stone keeps its ID when placed at a different destination.
+            Stone current = stones.get(target.id());
+            if (current == null || !target.world().equals(current.world()) || target.x() != current.x()
+                    || target.y() != current.y() || target.z() != current.z()
+                    || !player.isOnline() || player.isInsideVehicle() || player.isGliding()
+                    || !permission(player, "lumistones.use") || !validSource(player, session)
+                    || player.getWorld() != start.getWorld() || player.getLocation().distanceSquared(start) > .04
+                    || !known(player, current)) { tell(player, "Teleport cancelled."); return; }
+            if (!getConfig().getBoolean("teleport.cross-world") && !current.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
+            if (!worldEnabled(current.location().getWorld())) { tell(player, "The destination world is disabled."); return; }
+            Location destination = safeLanding(current, player);
             if (destination == null) { tell(player, "The destination has no safe landing space."); return; }
-            Cost cost = travelCost(player, target, session.scroll());
+            Cost cost = travelCost(player, current, session.scroll());
             if (!EconomyPayment.affordable(player, cost)) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
             // Bukkit teleport is cancellable; charge only after it succeeds.
             ItemStack paymentScroll = session.scroll() ? player.getInventory().getItemInMainHand() : null;
             if (TravelPayment.complete(player, destination, cost, paymentScroll)) {
                 cooldowns.put(player.getUniqueId(), System.currentTimeMillis() + Math.max(0, getConfig().getLong("teleport.cooldown-seconds")) * 1000);
-                effects.arrived(player, start, target.name());
-                playTeleportSound(target.location().add(.5, .5, .5)); tell(player, "Arrived at " + target.name() + ".");
+                effects.arrived(player, start, current.name());
+                playTeleportSound(current.location().add(.5, .5, .5)); tell(player, "Arrived at " + current.name() + ".");
             } else tell(player, "Teleport was cancelled.");
         }, Math.min(1200, Math.max(1, getConfig().getLong("teleport.warmup-seconds") * 20)));
         pending.put(player.getUniqueId(), task);
