@@ -23,7 +23,10 @@ class StoneBreakingTest {
         block = mock(Block.class); when(block.getLocation()).thenReturn(new Location(world, 0, 64, 0));
         player = mock(Player.class); when(player.getUniqueId()).thenReturn(UUID.randomUUID());
         stone = new Stone(UUID.randomUUID(), player.getUniqueId(), world.getUID(), 0, 64, 0, "Home", false);
-        set("stones", new LinkedHashMap<>(Map.of(stone.id(), stone)));
+        var index = new StoneIndex();
+        index.byId.put(stone.id(), stone);
+        set("index", index);
+        set("stones", index.byId);
         set("retrieving", new HashSet<UUID>());
         doReturn("Denied").when(plugin).info(anyString());
     }

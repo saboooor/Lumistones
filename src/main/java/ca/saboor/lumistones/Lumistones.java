@@ -19,7 +19,8 @@ import java.nio.file.*;
 import java.util.*;
 
 public final class Lumistones extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
-    final Map<UUID, Stone> stones = new LinkedHashMap<>();
+    final StoneIndex index = new StoneIndex();
+    final Map<UUID, Stone> stones = index.byId;
     final Map<UUID, Set<UUID>> discoveries = new HashMap<>();
     final WorldDiscoveries worldDiscoveries = new WorldDiscoveries();
     private final Map<UUID, Session> sessions = new HashMap<>();
@@ -59,8 +60,10 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         pending.values().forEach(BukkitTask::cancel); pending.clear();
         save();
         if (flightZones != null) flightZones.disable();
-        if (model != null) for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks())
+        if (model != null) for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks()) {
+            if (!chunk.isEntitiesLoaded()) continue;
             for (Entity entity : chunk.getEntities()) if (model.stoneId(entity) != null) entity.remove();
+        }
     }
     private void load() {
         File file = new File(getDataFolder(), "stones.yml"); YamlConfiguration data = new YamlConfiguration();
@@ -209,19 +212,13 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             model.spawn(placedStone); if (player.isOnline()) dialogs.manage(player, placedStone);
         });
     }
-    private Stone at(Location location) {
-        for (Stone stone : stones.values()) if (stone.world().equals(location.getWorld().getUID()) && stone.x() == location.getBlockX() && stone.y() == location.getBlockY() && stone.z() == location.getBlockZ()) return stone;
-        return null;
-    }
     private Stone occupied(Block block) {
-        for (Stone stone : stones.values()) if (stone.world().equals(block.getWorld().getUID()) && stone.x() == block.getX() && stone.z() == block.getZ()
-                && block.getY() >= stone.y() && block.getY() < stone.y() + Math.max(3, stone.anchorHeight())) return stone;
-        return null;
+        if (stones.isEmpty()) return null;
+        return index.at(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ(), false);
     }
     private Stone anchorAt(Location location) {
-        for (Stone stone : stones.values()) if (stone.world().equals(location.getWorld().getUID()) && stone.x() == location.getBlockX() && stone.z() == location.getBlockZ()
-                && location.getBlockY() >= stone.y() && location.getBlockY() < stone.y() + stone.anchorHeight()) return stone;
-        return null;
+        if (stones.isEmpty()) return null;
+        return index.at(location.getWorld().getUID(), location.getBlockX(), location.getBlockY(), location.getBlockZ(), true);
     }
     int anchorHeight() { return Math.max(1, Math.min(16, getConfig().getInt("waystones.anchor-height", 2))); }
     int clearanceHeight() { return Math.max(3, anchorHeight()); }
@@ -387,6 +384,10 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     @EventHandler public void quit(PlayerQuitEvent event) { cancel(event.getPlayer()); sessions.remove(event.getPlayer().getUniqueId());  }
     @EventHandler public void death(PlayerDeathEvent event) { cancel(event.getEntity()); sessions.remove(event.getEntity().getUniqueId()); }
     @EventHandler(priority = EventPriority.MONITOR) public void chunkLoad(ChunkLoadEvent event) { model.reconcile(event.getChunk()); }
+    @EventHandler(priority = EventPriority.MONITOR) public void entitiesLoad(EntitiesLoadEvent event) {
+        model.removeOrphans(event.getChunk(), event.getEntities());
+    }
+    @EventHandler(priority = EventPriority.MONITOR) public void chunkUnload(ChunkUnloadEvent event) { model.unload(event.getChunk()); }
     @EventHandler public void worldLoad(WorldLoadEvent event) { for (Chunk chunk : event.getWorld().getLoadedChunks()) model.reconcile(chunk); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void breakStone(BlockBreakEvent event) {
         Stone stone = anchorAt(event.getBlock().getLocation()); if (stone == null) return;
@@ -684,8 +685,10 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     }
     int minimumDistance() { return Math.max(0, getConfig().getInt("minimum-distance-blocks", 64)); }
     boolean tooClose(Location location) {
-        return java.util.stream.Stream.concat(stones.values().stream(), placing.values().stream()).anyMatch(stone ->
-            TravelRules.tooClose(stone.world(), stone.x(), stone.y(), stone.z(), location.getWorld().getUID(), location.getBlockX(), location.getBlockY(), location.getBlockZ(), minimumDistance()));
+        int minimum = minimumDistance();
+        if (minimum == 0 || stones.isEmpty() && placing.isEmpty()) return false;
+        return index.tooClose(location.getWorld().getUID(), location.getBlockX(), location.getBlockY(),
+                location.getBlockZ(), minimum, placing.values());
     }
     private void playTeleportSound(Location destination) {
         String configured = getConfig().getString("teleport-sound", "ENTITY_ENDERMAN_TELEPORT");

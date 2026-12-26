@@ -40,12 +40,25 @@ final class StoneModel {
         try { return value == null ? null : UUID.fromString(value); } catch (IllegalArgumentException e) { return null; }
     }
     void reconcile(Chunk chunk) {
+        var local = stonesIn(chunk);
+        // getEntities() forces a load. Empty chunks can wait for the normal entities event.
+        if (local.isEmpty() && !chunk.isEntitiesLoaded()) return;
         // Remove only our entities in this chunk, then reconstruct from authoritative records.
         for (Entity entity : chunk.getEntities()) if (stoneId(entity) != null) entity.remove();
-        overlays.values().forEach(list -> list.removeIf(entity -> !entity.isValid()));
-        overlays.entrySet().removeIf(entry -> entry.getValue().isEmpty());
-        for (Stone stone : plugin.stones.values())
-            if (stone.world().equals(chunk.getWorld().getUID()) && stone.x() >> 4 == chunk.getX() && stone.z() >> 4 == chunk.getZ()) spawn(stone);
+        for (Stone stone : local) {
+            overlays.remove(stone.id());
+            spawn(stone);
+        }
+    }
+    void removeOrphans(Chunk chunk, List<Entity> entities) {
+        if (!stonesIn(chunk).isEmpty()) return;
+        for (Entity entity : entities) if (stoneId(entity) != null) entity.remove();
+    }
+    void unload(Chunk chunk) {
+        for (Stone stone : stonesIn(chunk)) overlays.remove(stone.id());
+    }
+    private List<Stone> stonesIn(Chunk chunk) {
+        return plugin.index.inChunk(chunk.getWorld().getUID(), chunk.getX(), chunk.getZ());
     }
     void remove(Stone stone) {
         overlays.remove(stone.id());
