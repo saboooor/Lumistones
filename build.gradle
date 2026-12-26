@@ -19,9 +19,11 @@ configurations {
     mockitoAgent
 }
 
+def paperApi = 'io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT'
+
 dependencies {
-    compileOnly 'io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT'
-    testImplementation 'io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT'
+    compileOnly paperApi
+    testImplementation paperApi
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
     testImplementation 'org.mockito:mockito-core:5.15.2'
@@ -46,3 +48,25 @@ tasks.named('test') {
 tasks.named('jar') {
     archiveBaseName = 'Lumistones'
 }
+
+// Let MockBukkit load the packaged plugin with its own class loader.
+def pluginJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+testing {
+    suites {
+        pluginTest(JvmTestSuite) {
+            useJUnitJupiter('6.0.1')
+            dependencies {
+                implementation paperApi
+                implementation 'org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.98.0'
+            }
+            targets.all {
+                testTask.configure {
+                    inputs.file(pluginJar)
+                    systemProperty 'lumistones.jar', pluginJar.get().asFile.absolutePath
+                }
+            }
+        }
+    }
+}
+
+tasks.named('check') { dependsOn testing.suites.pluginTest }

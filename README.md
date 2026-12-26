@@ -178,6 +178,8 @@ Lumistones implements the waystone/warp-scroll gameplay and flight-zone features
 
 `./gradlew build` runs 46 tests covering editable model validation, Paper dialog construction and sprite labels, real Cumulus form builders and response decoding, server-thread form callbacks, closed/invalid forms, spacing, deterministic structure spawning chances and identities, configurable recipes, discovery and owner-only access, permission checks, ownership and protection checks for mining, XP/scroll charging, flight ownership, geometry, fall grace, persisted grant recovery.
 
+Run `./gradlew pluginTest` to load the built JAR in MockBukkit and check startup, commands, travel, retrieval, flight grants, and saved data. Both `check` and `build` include this suite. Its report is in `build/reports/tests/pluginTest/index.html`.
+
 Live Paper/Floodgate/client gameplay has not been exercised in this workspace. Check crafting, discovery, XP/scroll settings, privacy, protection-plugin interaction, command travel settings, cross-world travel, flight entry/exit, server restarts, and chunk reloads in a test world before deployment.
 
 Behavior references: [Waystones](https://mods.twelveiterations.com/minecraft/waystones/), [Minecraft dialogs](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-6), and the official [Floodgate](https://github.com/GeyserMC/Floodgate) / [Cumulus](https://github.com/GeyserMC/Cumulus) APIs.
