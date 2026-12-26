@@ -239,7 +239,7 @@ final class Dialogs {
         };
     }
     void manage(Player player, Stone stone) {
-        var session = plugin.session(player, stone, false);
+        var session = plugin.session(player, stone, false, Lumistones.Menu.MANAGEMENT);
         DialogBase base = base("Manage " + stone.name(), "Rename your waystone. Shift-right-click with a block to change its body material. Break either wall block to retrieve it. Every button saves the name. Escape dismisses without saving. Private stones can only be activated and used by their owner. Global stones are available to everyone without activation. Public stones require each player to visit and activate them.");
         base.inputs(List.of(new TextInput("name", new TextComponent("Name")).initial(stone.name()).maxLength(32)));
         List<ActionButton> actions = new ArrayList<>(); String prefix = "/lumistones edit " + session.token() + " ";
@@ -318,7 +318,7 @@ final class Dialogs {
                 button("Cancel", prefix + "back", false, Icon.CLOSE));
     }
     void icons(Player player, Stone stone) {
-        var session = plugin.session(player, stone, false);
+        var session = plugin.session(player, stone, false, Lumistones.Menu.MANAGEMENT);
         plugin.showDialog(player, iconMenu(stone, session.token().toString()));
     }
     static MultiActionDialog iconMenu(Stone stone, String token) {
