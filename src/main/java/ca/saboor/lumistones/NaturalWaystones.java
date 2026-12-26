@@ -28,24 +28,33 @@ final class NaturalWaystones implements Listener {
     }
     @EventHandler(priority = EventPriority.MONITOR)
     public void populate(ChunkPopulateEvent event) {
+        if (!enabled(event.getWorld())) return;
         // Remember newly populated chunks so an unload before the scheduled scan is harmless.
         event.getChunk().getPersistentDataContainer().set(eligible, PersistentDataType.BYTE, (byte)1);
         schedule(event.getChunk());
     }
     @EventHandler(priority = EventPriority.MONITOR)
     public void load(ChunkLoadEvent event) {
-        if (event.getChunk().getPersistentDataContainer().has(eligible, PersistentDataType.BYTE)) schedule(event.getChunk());
+        Chunk chunk = event.getChunk();
+        if (chunk.getPersistentDataContainer().has(eligible, PersistentDataType.BYTE) && enabled(event.getWorld())) schedule(chunk);
+    }
+    private boolean enabled(World world) {
+        if (!plugin.getConfig().getBoolean("natural-generation.enabled", true) || !plugin.worldEnabled(world)) return false;
+        List<String> worlds = plugin.getConfig().getStringList("natural-generation.worlds");
+        return worlds.isEmpty() || worlds.contains(world.getName());
     }
     private void schedule(Chunk chunk) {
         plugin.getServer().getScheduler().runTask(plugin, () -> {
-            if (chunk.isLoaded() && plugin.getConfig().getBoolean("natural-generation.enabled", true)) scan(chunk);
+            if (!chunk.isLoaded()) return;
+            var data = chunk.getPersistentDataContainer();
+            // A load and a population callback can both be queued for the same chunk.
+            if (!data.has(eligible, PersistentDataType.BYTE) || !enabled(chunk.getWorld())) return;
+            scan(chunk);
+            data.remove(eligible);
         });
     }
-    void scan(Chunk chunk) {
+    private void scan(Chunk chunk) {
         World world = chunk.getWorld();
-        if (!plugin.worldEnabled(world)) return;
-        List<String> worlds = plugin.getConfig().getStringList("natural-generation.worlds");
-        if (!worlds.isEmpty() && !worlds.contains(world.getName())) return;
         for (var structure : chunk.getStructures()) {
             NamespacedKey structureKey = io.papermc.paper.registry.RegistryAccess.registryAccess().getRegistry(io.papermc.paper.registry.RegistryKey.STRUCTURE).getKey(structure.getStructure());
             if (structureKey == null) continue;
