@@ -1,5 +1,8 @@
 package ca.saboor.lumistones;
 
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.*;
 import java.util.*;
@@ -28,6 +31,34 @@ class StoneAccessTest {
         assertFalse(plugin.known(player, shared.visibility(true)));
         assertTrue(shared.named("New").material(org.bukkit.Material.BRICKS).withOwnerHead(true).publicAccess());
         assertFalse(shared.visibility(true).publicAccess());
+    }
+    @Test void reachUsesTheNearestWallInTheSavedStack() {
+        var tall = new Stone(stone.id(), visitor, stone.world(), -4, 64, 8, "Tower", false, Material.BRICKS, 16);
+        World world = mock(World.class);
+        when(world.getUID()).thenReturn(stone.world());
+        when(player.getWorld()).thenReturn(world);
+        when(player.getLocation()).thenReturn(new Location(world, -3.5, 79.5, 8.5));
+        assertTrue(plugin.near(player, tall));
+        when(player.getLocation()).thenReturn(new Location(world, 2.5, 72.5, 8.5));
+        assertTrue(plugin.near(player, tall));
+        when(player.getLocation()).thenReturn(new Location(world, 2.51, 72.5, 8.5));
+        assertFalse(plugin.near(player, tall));
+        when(player.getLocation()).thenReturn(new Location(world, -3.5, 85.51, 8.5));
+        assertFalse(plugin.near(player, tall));
+        when(player.getLocation()).thenReturn(new Location(world, -3.5, 58.49, 8.5));
+        assertFalse(plugin.near(player, tall));
+    }
+    @Test void reachExcludesTheDisplayClearanceAndOtherWorlds() {
+        var single = new Stone(stone.id(), visitor, stone.world(), 0, 64, 0, "Home", false, Material.BRICKS, 1);
+        World world = mock(World.class);
+        when(world.getUID()).thenReturn(stone.world());
+        when(player.getWorld()).thenReturn(world);
+        when(player.getLocation()).thenReturn(new Location(world, .5, 71, .5));
+        assertFalse(plugin.near(player, single));
+        when(player.getLocation()).thenReturn(new Location(world, .5, 64, .5));
+        assertTrue(plugin.near(player, single));
+        when(world.getUID()).thenReturn(UUID.randomUUID());
+        assertFalse(plugin.near(player, single));
     }
     @Test void resetRestoresDefaultsAndPreservesIdentityAndPhysicalFootprint() {
         Stone customized = stone.named("Custom").material(org.bukkit.Material.BRICKS)

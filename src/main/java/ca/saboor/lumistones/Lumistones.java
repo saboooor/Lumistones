@@ -301,7 +301,16 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     boolean known(Player player, Stone stone) { return worldDiscovered(player, stone.world()) && listed(player, stone); }
     boolean listed(Player player, Stone stone) { return canUse(player, stone) && (stone.publicAccess() && getConfig().getBoolean("waystones.public.enabled", false) || discoveries.getOrDefault(player.getUniqueId(), Set.of()).contains(stone.id())); }
     boolean owner(Player player, Stone stone) { return stone.owner().equals(player.getUniqueId()) || permission(player, "lumistones.admin"); }
-    boolean near(Player player, Stone stone) { return stone.location().getWorld() == player.getWorld() && player.getLocation().distanceSquared(stone.location().add(.5, .5, .5)) <= 36; }
+    boolean near(Player player, Stone stone) {
+        if (!stone.world().equals(player.getWorld().getUID())) return false;
+        Location position = player.getLocation();
+        // Each wall is an interaction target. Measure to the closest wall's center.
+        int offset = Math.clamp((long) position.getBlockY() - stone.y(), 0, stone.anchorHeight() - 1);
+        double dx = position.getX() - (stone.x() + .5);
+        double dy = position.getY() - (stone.y() + offset + .5);
+        double dz = position.getZ() - (stone.z() + .5);
+        return dx * dx + dy * dy + dz * dz <= 36;
+    }
     Session session(Player player, Stone source, boolean scroll) {
         Session session = new Session(UUID.randomUUID(), source == null ? null : source.id(), scroll, source == null && !scroll, System.currentTimeMillis() + 120_000); sessions.put(player.getUniqueId(), session); return session;
     }
