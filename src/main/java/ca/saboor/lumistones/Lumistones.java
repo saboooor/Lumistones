@@ -160,10 +160,16 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (Bukkit.getRecipe(new NamespacedKey(this, "waystone")) != null) event.getPlayer().discoverRecipe(new NamespacedKey(this, "waystone"));
         if (getConfig().getBoolean("scroll.enabled")) event.getPlayer().discoverRecipe(new NamespacedKey(this, "scroll"));
     }
-    @EventHandler public void changedWorld(PlayerChangedWorldEvent event) { discoverWorld(event.getPlayer()); }
-    void discoverWorld(Player player) {
+    @EventHandler public void changedWorld(PlayerChangedWorldEvent event) {
+        Player player = event.getPlayer();
+        if (discoverWorld(player) && getConfig().getBoolean("teleport.require-world-discovery", false))
+            model.refreshWorld(player, player.getWorld().getUID());
+    }
+    boolean discoverWorld(Player player) {
         // Track even while the requirement is disabled, so enabling it preserves visits.
-        if (worldDiscoveries.visit(player.getUniqueId(), player.getWorld().getUID())) save();
+        if (!worldDiscoveries.visit(player.getUniqueId(), player.getWorld().getUID())) return false;
+        save();
+        return true;
     }
     boolean worldDiscovered(Player player, UUID world) {
         return !getConfig().getBoolean("teleport.require-world-discovery", false)
@@ -294,7 +300,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     }
     void activate(Player player, Stone stone) {
         if (discoveries.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(stone.id())) {
-            save(); model.refresh(player); tell(player, "Activated " + stone.name() + "."); player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1, 1);
+            save(); model.refresh(player, stone); tell(player, "Activated " + stone.name() + "."); player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1, 1);
         }
     }
     boolean canUse(Player player, Stone stone) { return !stone.privateAccess() || stone.owner().equals(player.getUniqueId()); }
@@ -507,7 +513,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                         Set<UUID> known = discoveries.get(target);
                         if (known != null && known.remove(stone.id())) {
                             save();
-                            model.refresh(stone);
+                            Player affected = Bukkit.getPlayer(target);
+                            if (affected != null) model.refresh(affected, stone);
                             tell(player, "Player removed from this Lumistone’s discoveries.");
                         }
                         dialogs.discoveredBy(player, stone, session.token().toString());

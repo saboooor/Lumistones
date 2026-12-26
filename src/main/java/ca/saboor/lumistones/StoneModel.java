@@ -82,6 +82,7 @@ final class StoneModel {
             }
         }
         spawnOwnerHead(stone, base);
+        refresh(stone);
     }
     private void spawnOwnerHead(Stone stone, Location base) {
         if (!stone.ownerHead() || stone.owner().equals(new UUID(0, 0))) return;
@@ -110,22 +111,33 @@ final class StoneModel {
             display.setVisibleByDefault(false); tag(display, stone);
         });
         overlays.computeIfAbsent(stone.id(), ignored -> new ArrayList<>()).add(entity);
-        for (Player player : Bukkit.getOnlinePlayers()) updateVisibility(plugin, player, stone, entity);
         return entity;
     }
-    static void updateVisibility(Lumistones plugin, Player player, Stone stone, Entity overlay) {
-        if (plugin.known(player, stone)) player.showEntity(plugin, overlay);
-        else player.hideEntity(plugin, overlay);
+    static void updateVisibility(Lumistones plugin, Player player, Stone stone, List<TextDisplay> entities) {
+        boolean visible = plugin.known(player, stone);
+        for (TextDisplay entity : entities) {
+            if (!entity.isValid()) continue;
+            if (visible) player.showEntity(plugin, entity);
+            else player.hideEntity(plugin, entity);
+        }
     }
     void refresh(Player player) {
+        refreshWorld(player, null);
+    }
+    void refreshWorld(Player player, UUID world) {
         overlays.forEach((id, entities) -> {
             Stone stone = plugin.stones.get(id);
-            if (stone != null) for (TextDisplay entity : entities) if (entity.isValid()) updateVisibility(plugin, player, stone, entity);
+            if (stone != null && (world == null || stone.world().equals(world)))
+                updateVisibility(plugin, player, stone, entities);
         });
     }
+    void refresh(Player player, Stone stone) {
+        var entities = overlays.get(stone.id());
+        if (entities != null) updateVisibility(plugin, player, stone, entities);
+    }
     void refresh(Stone stone) {
-        for (TextDisplay entity : overlays.getOrDefault(stone.id(), List.of())) if (entity.isValid())
-            for (Player player : Bukkit.getOnlinePlayers()) updateVisibility(plugin, player, stone, entity);
+        var entities = overlays.get(stone.id());
+        if (entities != null) for (Player player : Bukkit.getOnlinePlayers()) updateVisibility(plugin, player, stone, entities);
     }
     private void spawnRunes(Stone stone, Location base, ModelSettings.Part pillar) {
         spawnSides(stone, base, pillar, TextStyles.legacy(settings.runeText()), false);
@@ -155,7 +167,6 @@ final class StoneModel {
             text.setTransformationMatrix(new Matrix4f().translation(point).mul(rotation)
                     .rotateY((float)Math.toRadians(face[3])).scale(scale)
                     .translate(0, -lines * .125f, 0));
-            tag(text, stone);
         }
     }
     private void spawnPart(Stone stone, Location base, ModelSettings.Part part) {
