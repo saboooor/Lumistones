@@ -58,6 +58,8 @@ class PersistenceValidationTest {
     @ParameterizedTest @ValueSource(strings = {
             "zones: [broken]", "zones:\n  plot: invalid", "granted-flight: invalid",
             "granted-flight: [" + ID + ", {bad: record}]",
+            "zones:\n  plot: {owner: " + ID + ", world: " + ID + ", x: 1, y: 2, z: 3, width: broken}",
+            "zones:\n  plot: {owner: " + ID + ", world: " + ID + ", x: 1, y: 2, z: 3, height: 4.5}",
             "zones:\n  plot: {owner: " + ID + ", world: " + ID + ", x: 1, y: 2, z: 3.5}"
     })
     void malformedZoneDataCannotLoseMarkersOrGrants(String content) throws Exception {
@@ -65,6 +67,15 @@ class PersistenceValidationTest {
         var zones = new FlightZones(plugin);
         assertThrows(IllegalStateException.class, () -> load(zones));
         assertEquals(content, Files.readString(file));
+    }
+
+    @Test void legacyDimensionsCanBeAbsentButInvalidValuesCannotBecomeDefaults() {
+        var data = new YamlConfiguration();
+        assertEquals(2, DataFiles.dimension(data, "anchor-height", 2));
+        data.set("anchor-height", 5);
+        assertEquals(5, DataFiles.dimension(data, "anchor-height", 2));
+        data.set("anchor-height", 0);
+        assertThrows(IllegalStateException.class, () -> DataFiles.dimension(data, "anchor-height", 2));
     }
 
     @Test void malformedGenerationHistoryIsRejectedBeforeRegisteringEvents() throws Exception {

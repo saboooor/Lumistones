@@ -613,8 +613,8 @@ final class FlightZones implements Listener {
                         DataFiles.uuid(zoneSection.get("owner"), "owner"),
                         zoneSection.getString("owner-name", "Unknown"),
                         block,
-                        clampWidth(zoneSection.getInt("width", 32)),
-                        clampHeight(zoneSection.getInt("height", 32))
+                        clampWidth(DataFiles.dimension(zoneSection, "width", 32)),
+                        clampHeight(DataFiles.dimension(zoneSection, "height", 32))
                     );
                     zones.put(id, zone);
                     if (byBlock.putIfAbsent(block, id) != null) throw new IllegalStateException("Duplicate zone marker");

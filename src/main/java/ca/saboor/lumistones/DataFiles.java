@@ -30,6 +30,12 @@ final class DataFiles {
         return data.getInt(path);
     }
 
+    static int dimension(ConfigurationSection data, String path, int fallback) {
+        if (!data.contains(path)) return fallback;
+        if (!data.isInt(path) || data.getInt(path) < 1) throw invalid(path, "a positive integer");
+        return data.getInt(path);
+    }
+
     static boolean flag(ConfigurationSection data, String path) {
         if (data.contains(path) && !data.isBoolean(path)) throw invalid(path, "a boolean");
         return data.getBoolean(path);

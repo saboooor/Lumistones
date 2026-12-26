@@ -71,7 +71,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                     DataFiles.coordinate(data, root + "y"), DataFiles.coordinate(data, root + "z"),
                     data.getString(root + "name", "Waystone"), DataFiles.flag(data, root + "private"),
                     bodyMaterial(data.getString(root + "body-block", "POLISHED_ANDESITE")),
-                    Math.max(1, Math.min(16, data.getInt(root + "anchor-height", anchorHeight()))),
+                    Math.min(16, DataFiles.dimension(data, root + "anchor-height", anchorHeight())),
                     DataFiles.flag(data, root + "owner-head"), DataFiles.flag(data, root + "public"),
                     data.getString(root + "menu-icon", "TRAVEL"));
             if (stones.putIfAbsent(stone.id(), stone) != null) throw new IllegalStateException("Duplicate stone ID");
