@@ -45,6 +45,13 @@ class BedrockFormsTest {
         assertInstanceOf(CustomForm.class, sent.get()); assertEquals(4, ((CustomForm)sent.get()).content().size());
         assertScheduled("[\"New Home /@\",32,true,0]", "/lumistones test 32.0 true New Home");
     }
+    @Test void nameSubmissionUsesTheLimitOfTheDisplayedForm() throws Exception {
+        var base = Dialogs.base("Flight Zone", "Edit").inputs(List.of(
+                new TextInput("name", new TextComponent("Name")).maxLength(40)));
+        String prefix = "/lumistones flightzone edit token save 10 10 ";
+        bridge.show(player, Dialogs.menu(base, List.of(Dialogs.button("Save", prefix + "$(name)", true))));
+        assertScheduled("[\"/" + "x".repeat(41) + "\",0]", prefix + "x".repeat(40));
+    }
     @Test void closingAndInvalidResponsesCannotExecuteActions() throws Exception {
         bridge.show(player, Dialogs.menu(Dialogs.base("Waystones", "Travel"), List.of(Dialogs.button("Spawn", "/lumistones choose token target", false))));
         FormDefinitions.instance().definitionFor(sent.get()).handleFormResponse(sent.get(), "null");

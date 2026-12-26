@@ -43,6 +43,16 @@ class FlightZonesTest {
         }
         verify(player, never()).setAllowFlight(false); verify(player, never()).setFlying(false);
     }
+    @Test void editsHonorTheFortyCharacterLimitFromTheZoneForm() throws Exception {
+        when(plugin.permission(player, FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        var zone = this.<Map<String, FlightZones.FlightZone>>field(zones, "zones").get("plot");
+        zones.applyEdit(player, zone, "A".repeat(41), 4, 5);
+        assertEquals("A".repeat(40), zone.name);
+        zones.applyEdit(player, zone, "B".repeat(39) + Character.toString(0x20000), 4, 5);
+        assertEquals("B".repeat(39), zone.name);
+        zones.applyEdit(player, zone, " /@ ", 4, 5);
+        assertEquals("Flight Plot", zone.name);
+    }
     @Test void revocationGivesFallDamageGraceOnce() throws Exception {
         update(zones); when(player.isFlying()).thenReturn(true); when(player.getLocation()).thenReturn(new Location(world, 100, 64, 0)); update(zones);
         var fall = fallEvent(); zones.onFallDamage(fall); verify(fall).setCancelled(true);
