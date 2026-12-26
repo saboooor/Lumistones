@@ -6,6 +6,8 @@ import org.bukkit.block.BlockState;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
@@ -130,6 +132,33 @@ class FlightMarkerPlacementTest {
         assertFalse(place().isCancelled());
         tick();
         assertEquals(1, ids().size());
+    }
+
+    @Test void aPistonCannotMoveAMarkerBeforeRegistration() {
+        var placement = place();
+        var piston = new BlockPistonExtendEvent(mock(Block.class), List.of(block), org.bukkit.block.BlockFace.EAST);
+        zones.onPistonExtend(piston);
+        assertTrue(piston.isCancelled());
+        placement.setCancelled(true);
+        piston.setCancelled(false);
+        zones.onPistonExtend(piston);
+        assertFalse(piston.isCancelled());
+    }
+
+    @Test void explosionsProtectOnlyPendingAndRegisteredMarkers() {
+        var neighbor = mock(Block.class);
+        World world = block.getWorld();
+        when(neighbor.getWorld()).thenReturn(world);
+        var affected = new ArrayList<>(List.of(block, neighbor));
+        var explosion = mock(BlockExplodeEvent.class);
+        when(explosion.blockList()).thenReturn(affected);
+        place();
+        zones.onBlockExplode(explosion);
+        assertEquals(List.of(neighbor), affected);
+        tick();
+        affected.add(block);
+        zones.onBlockExplode(explosion);
+        assertEquals(List.of(neighbor), affected);
     }
 
     @Test void theMarkerCannotBeMinedBeforeRegistration() {

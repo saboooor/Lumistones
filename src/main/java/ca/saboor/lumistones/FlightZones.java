@@ -123,6 +123,12 @@ final class FlightZones implements Listener {
         return event != null && !event.isCancelled() && event.canBuild();
     }
 
+    private boolean protectedMarker(Block block) {
+        if (byBlock.isEmpty() && placing.isEmpty()) return false;
+        Lumistones.BlockKey key = Lumistones.BlockKey.from(block);
+        return byBlock.containsKey(key) || pendingAt(key);
+    }
+
     @EventHandler(ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
         ItemMeta meta = event.getItemInHand().getItemMeta();
@@ -187,45 +193,45 @@ final class FlightZones implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent event) {
-        event.blockList().removeIf(block -> zoneAtBlock(block) != null);
+        event.blockList().removeIf(this::protectedMarker);
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onBlockExplode(BlockExplodeEvent event) {
-        event.blockList().removeIf(block -> zoneAtBlock(block) != null);
+        event.blockList().removeIf(this::protectedMarker);
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onPistonExtend(BlockPistonExtendEvent event) {
-        if (event.getBlocks().stream().anyMatch(block -> zoneAtBlock(block) != null)) {
+        if (event.getBlocks().stream().anyMatch(this::protectedMarker)) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onPistonRetract(BlockPistonRetractEvent event) {
-        if (event.getBlocks().stream().anyMatch(block -> zoneAtBlock(block) != null)) {
+        if (event.getBlocks().stream().anyMatch(this::protectedMarker)) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onBurn(BlockBurnEvent event) {
-        if (zoneAtBlock(event.getBlock()) != null) {
+        if (protectedMarker(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onFade(BlockFadeEvent event) {
-        if (zoneAtBlock(event.getBlock()) != null) {
+        if (protectedMarker(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onFromTo(BlockFromToEvent event) {
-        if (zoneAtBlock(event.getBlock()) != null || zoneAtBlock(event.getToBlock()) != null) {
+        if (protectedMarker(event.getBlock()) || protectedMarker(event.getToBlock())) {
             event.setCancelled(true);
         }
     }
