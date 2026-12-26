@@ -692,7 +692,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         try { Bukkit.getPluginManager().callEvent(event); } finally { retrieving.remove(stone.id()); }
         if (event.isCancelled()) { tell(player, "You cannot remove a waystone here."); return; }
         Stone current = currentPlacement(stone);
-        if (current == null) return;
+        if (current == null || !player.isOnline() || !owner(player, current)) return;
         ItemStack retrieved = savedItem(current);
         clearAnchors(current); remove(current);
         player.getInventory().addItem(retrieved).values().forEach(extra -> player.getWorld().dropItemNaturally(player.getLocation(), extra));

@@ -7,6 +7,8 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,6 +25,7 @@ class StoneBreakingTest {
         world = mock(World.class); when(world.getUID()).thenReturn(UUID.randomUUID());
         block = mock(Block.class); when(block.getLocation()).thenReturn(new Location(world, 0, 64, 0));
         player = mock(Player.class); when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(player.isOnline()).thenReturn(true);
         stone = new Stone(UUID.randomUUID(), player.getUniqueId(), world.getUID(), 0, 64, 0, "Home", false);
         set("stones", new LinkedHashMap<>(Map.of(stone.id(), stone)));
         set("retrieving", new HashSet<UUID>());
@@ -136,6 +139,26 @@ class StoneBreakingTest {
         }
         assertTrue(nested.isCancelled());
         verify(plugin, never()).savedItem(any());
+    }
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void pickupStopsIfAnAdministratorDisconnectsOrLosesAccessDuringTheEvent(boolean disconnect) {
+        var manager = mock(org.bukkit.plugin.PluginManager.class);
+        when(world.getBlockAt(any(Location.class))).thenReturn(block);
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(player.hasPermission("lumistones.admin")).thenReturn(true);
+        doThrow(new AssertionError("Unexpected pickup")).when(plugin).savedItem(any());
+        doAnswer(call -> {
+            if (disconnect) when(player.isOnline()).thenReturn(false);
+            else when(player.hasPermission("lumistones.admin")).thenReturn(false);
+            return null;
+        }).when(manager).callEvent(any(BlockBreakEvent.class));
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.getWorld(stone.world())).thenReturn(world);
+            bukkit.when(Bukkit::getPluginManager).thenReturn(manager);
+            plugin.pickup(player, stone);
+        }
+        verify(manager).callEvent(any(BlockBreakEvent.class));
+        assertSame(stone, plugin.stones.get(stone.id()));
     }
     @Test void retrievalDoesNotDuplicateAnItemIfAListenerRemovedTheStone() {
         var manager = mock(org.bukkit.plugin.PluginManager.class);
