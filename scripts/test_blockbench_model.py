@@ -115,7 +115,8 @@ class ConverterTests(unittest.TestCase):
                     ({'from': [0, 1]}, 'from'), ({'rotation': [0, False, 0]}, 'rotation'),
                     ({'origin': [0, float('nan'), 0]}, 'origin'), ({'to': [0.00000001, 16, 16]}, 'scale'),
                     ({'to': [5761, 16, 16]}, 'scale'), ({'origin': [3000, 0, 0], 'rotation': [0, 180, 0]}, 'translation'),
-                    ({'name': 'base [block:AIR]'}, 'air'), ({'name': 'gem [item:DIAMOND:2147483648]'}, '32-bit')]:
+                    ({'name': 'base [block:AIR]'}, 'air'), ({'name': 'sign [block:STONE:42]'}, 'item display'),
+                    ({'name': 'gem [item:DIAMOND:2147483648]'}, '32-bit')]:
                 with self.subTest(change=change):
                     source.write_text(json.dumps({'elements': [{**cube, **change}]}))
                     result = self.run_converter('check', source)

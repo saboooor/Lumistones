@@ -183,6 +183,8 @@ def _read_blockbench(source):
             raise ValueError(f'Part names must be unique and contain no dots: {key}')
         if material in {'AIR', 'CAVE_AIR', 'VOID_AIR'}:
             raise ValueError(f'{key} cannot use air as a display material')
+        if kind == 'block' and custom is not None:
+            raise ValueError(f'{key} custom model data requires an item display')
         start = _vector(cube.get('from'), f'{key} from')
         end = _vector(cube.get('to'), f'{key} to')
         size = [(end[i] - start[i]) / 16 for i in range(3)]
