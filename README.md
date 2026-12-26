@@ -277,7 +277,7 @@ Currency amounts in menus use the Vault economy provider’s formatting, with `$
 
 Destination rows mark global Lumistones with the vanilla globe GUI icon (Global text on Bedrock). Cross-world destinations show their world icon and name after the owner head. `xp.cross-dimension-cost` accepts levels and money; existing `xp.cross-world-cost` and `xp.cross-world-levels` settings remain supported when the new setting is absent. Creative travel and the configured free-scroll rules still apply.
 
-Owners and administrators can open **Manage → Discovered by** and select **Remove · player** to remove that player’s discovery. The list refreshes after removal, and online players immediately lose the stone’s name and rune overlays. They can rediscover it by visiting and activating it again. Global stones remain available to everyone.
+Owners and administrators can open **Manage → Discovered by** and select **Remove · player** to remove that player’s discovery. The menu lists up to 16 players per page in alphabetical order. Use **Previous page** and **Next page** to browse. Removing a discovery refreshes the current page or returns to the previous page if the last one becomes empty. Online players lose the stone’s name and rune overlays until they activate it again. Global stones remain available to everyone.
 
 Destination menus list your own Lumistones first, followed by other global Lumistones, then other discovered stones. Within the owned group, global stones come first; each group is sorted by name.
 

@@ -35,6 +35,16 @@ class BedrockFormsTest {
         assertInstanceOf(SimpleForm.class, sent.get()); assertEquals("Spawn", ((SimpleForm)sent.get()).buttons().getFirst().text());
         assertScheduled("0", "/lumistones choose token target");
     }
+    @Test void discoveryFormOffersTheNextPageAfterSixteenPlayers() throws Exception {
+        var stone = new Stone(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 0, 64, 0, "Home", false);
+        Map<UUID, String> names = new HashMap<>();
+        for (int i = 0; i < 17; i++) names.put(UUID.randomUUID(), "Player" + i);
+        bridge.show(player, Dialogs.discoveryDetails(stone, "token", names));
+        var form = assertInstanceOf(SimpleForm.class, sent.get());
+        assertEquals(19, form.buttons().size());
+        assertEquals("Next page", form.buttons().get(17).text());
+        assertScheduled("17", "/lumistones edit token discovery-page 2");
+    }
     @Test void realCustomResponsePreservesInputsAndActionChoice() throws Exception {
         var base = Dialogs.base("Manage", "Edit").inputs(List.of(
             new TextInput("name", new TextComponent("Name")).initial("Old"),
