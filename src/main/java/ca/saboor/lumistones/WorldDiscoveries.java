@@ -16,12 +16,9 @@ final class WorldDiscoveries {
     }
 
     void load(ConfigurationSection data) {
+        var loaded = DataFiles.discoveries(data, "world-discoveries");
         worlds.clear();
-        var section = data.getConfigurationSection("world-discoveries");
-        if (section == null) return;
-        for (String player : section.getKeys(false)) {
-            for (String world : section.getStringList(player)) visit(UUID.fromString(player), UUID.fromString(world));
-        }
+        worlds.putAll(loaded);
     }
 
     void save(ConfigurationSection data) {

@@ -596,43 +596,34 @@ final class FlightZones implements Listener {
             return;
         }
         YamlConfiguration yaml = DataFiles.read(dataFile);
-        ConfigurationSection root = yaml.getConfigurationSection("zones");
+        ConfigurationSection root = DataFiles.section(yaml, "zones");
         if (root != null) {
             for (String id : root.getKeys(false)) {
-                ConfigurationSection zoneSection = root.getConfigurationSection(id);
-                if (zoneSection == null) {
-                    continue;
-                }
+                ConfigurationSection zoneSection = DataFiles.section(root, id);
                 try {
                     Lumistones.BlockKey block = new Lumistones.BlockKey(
-                        UUID.fromString(zoneSection.getString("world")),
-                        zoneSection.getInt("x"),
-                        zoneSection.getInt("y"),
-                        zoneSection.getInt("z")
+                        DataFiles.uuid(zoneSection.get("world"), "world"),
+                        DataFiles.coordinate(zoneSection, "x"),
+                        DataFiles.coordinate(zoneSection, "y"),
+                        DataFiles.coordinate(zoneSection, "z")
                     );
                     FlightZone zone = new FlightZone(
                         id,
                         zoneSection.getString("name", "Flight Plot"),
-                        UUID.fromString(zoneSection.getString("owner")),
+                        DataFiles.uuid(zoneSection.get("owner"), "owner"),
                         zoneSection.getString("owner-name", "Unknown"),
                         block,
                         clampWidth(zoneSection.getInt("width", 32)),
                         clampHeight(zoneSection.getInt("height", 32))
                     );
                     zones.put(id, zone);
-                    byBlock.put(block, id);
-                } catch (IllegalArgumentException exception) {
+                    if (byBlock.putIfAbsent(block, id) != null) throw new IllegalStateException("Duplicate zone marker");
+                } catch (IllegalStateException exception) {
                     throw new IllegalStateException("Invalid flight zone " + id + "; refusing to overwrite data", exception);
                 }
             }
         }
-        for (String id : yaml.getStringList("granted-flight")) {
-            try {
-                pendingRevoke.add(UUID.fromString(id));
-            } catch (IllegalArgumentException exception) {
-                throw new IllegalStateException("Invalid flight grant " + id + "; refusing to overwrite data", exception);
-            }
-        }
+        pendingRevoke.addAll(DataFiles.ids(yaml, "granted-flight"));
     }
 
     private void save() {
