@@ -113,6 +113,30 @@ class StoneBreakingTest {
         verify(plugin, never()).savedItem(any());
         verify(plugin, never()).remove(any());
     }
+    @Test void nestedBreakDuringPickupStillChecksTheOtherStonesOwner() {
+        var manager = mock(org.bukkit.plugin.PluginManager.class);
+        when(world.getBlockAt(any(Location.class))).thenReturn(block);
+        var other = new Stone(UUID.randomUUID(), UUID.randomUUID(), world.getUID(), 8, 64, 0, "Other", false);
+        plugin.stones.put(other.id(), other);
+        var otherBlock = mock(Block.class);
+        when(otherBlock.getLocation()).thenReturn(new Location(world, 8, 64, 0));
+        var nested = new BlockBreakEvent(otherBlock, player);
+        doAnswer(call -> {
+            BlockBreakEvent check = call.getArgument(0);
+            plugin.breakStone(check);
+            assertFalse(check.isCancelled());
+            plugin.breakStone(nested);
+            check.setCancelled(true);
+            return null;
+        }).when(manager).callEvent(any(BlockBreakEvent.class));
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.getWorld(stone.world())).thenReturn(world);
+            bukkit.when(Bukkit::getPluginManager).thenReturn(manager);
+            plugin.pickup(player, stone);
+        }
+        assertTrue(nested.isCancelled());
+        verify(plugin, never()).savedItem(any());
+    }
     @Test void retrievalDoesNotDuplicateAnItemIfAListenerRemovedTheStone() {
         var manager = mock(org.bukkit.plugin.PluginManager.class);
         when(world.getBlockAt(any(Location.class))).thenReturn(block);

@@ -390,17 +390,16 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     @EventHandler public void worldLoad(WorldLoadEvent event) { for (Chunk chunk : event.getWorld().getLoadedChunks()) model.reconcile(chunk); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true) public void breakStone(BlockBreakEvent event) {
         Stone stone = anchorAt(event.getBlock().getLocation()); if (stone == null) return;
-        if (retrieving.contains(event.getPlayer().getUniqueId())) return;
         if (!owner(event.getPlayer(), stone)) {
             event.setCancelled(true); tell(event.getPlayer(), "You do not own this waystone."); return;
         }
+        if (retrieving.contains(stone.id())) return;
         event.setDropItems(false); event.setExpToDrop(0);
     }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void brokenStone(BlockBreakEvent event) {
-        if (retrieving.contains(event.getPlayer().getUniqueId())) return;
         Stone stone = anchorAt(event.getBlock().getLocation());
-        if (stone == null || !owner(event.getPlayer(), stone)) return;
+        if (stone == null || retrieving.contains(stone.id()) || !owner(event.getPlayer(), stone)) return;
         boolean dropItem = event.getPlayer().getGameMode() != GameMode.CREATIVE;
         // Wait for vanilla to remove the block and every protection listener to finish.
         getServer().getScheduler().runTask(this, () -> {
@@ -688,8 +687,9 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     void pickup(Player player, Stone stone) {
         if (!owner(player, stone) || !stones.containsKey(stone.id()) || stone.location().getWorld() == null) return;
         Block block = stone.location().getBlock(); BlockBreakEvent event = new BlockBreakEvent(block, player);
-        if (!retrieving.add(player.getUniqueId())) return;
-        try { Bukkit.getPluginManager().callEvent(event); } finally { retrieving.remove(player.getUniqueId()); }
+        // Protection callbacks can trigger a separate break by the same player.
+        if (!retrieving.add(stone.id())) return;
+        try { Bukkit.getPluginManager().callEvent(event); } finally { retrieving.remove(stone.id()); }
         if (event.isCancelled()) { tell(player, "You cannot remove a waystone here."); return; }
         Stone current = currentPlacement(stone);
         if (current == null) return;
