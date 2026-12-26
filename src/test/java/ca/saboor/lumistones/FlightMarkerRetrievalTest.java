@@ -114,6 +114,15 @@ class FlightMarkerRetrievalTest {
         verify(inventory).addItem(item);
     }
 
+    @Test void lossOfPermissionDuringProtectionChecksStopsPickup() {
+        doAnswer(call -> {
+            when(plugin.permission(player, FlightZones.PERMISSION_ADMIN)).thenReturn(false);
+            return null;
+        }).when(manager).callEvent(any(BlockBreakEvent.class));
+        remove();
+        assertIntact();
+    }
+
     @Test void aReplacementDuringProtectionChecksIsNotCleared() {
         doAnswer(call -> {
             when(block.getType()).thenReturn(Material.CHEST);

@@ -352,7 +352,8 @@ final class FlightZones implements Listener {
         if (removing.putIfAbsent(zone.id, event) != null) return;
         try { Bukkit.getPluginManager().callEvent(event); } finally { removing.remove(zone.id); }
         if (event.isCancelled()) { player.sendMessage(plugin.error("You cannot remove a flight zone here.")); return; }
-        if (!player.isOnline() || zones.get(zone.id) != zone || block.getType() != marker) return;
+        if (!player.isOnline() || !plugin.permission(player, PERMISSION_ADMIN)
+                || zones.get(zone.id) != zone || block.getType() != marker) return;
         removeZone(zone);
         block.setType(Material.AIR, false);
 
