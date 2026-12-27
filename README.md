@@ -40,7 +40,7 @@ Hold the scroll in your main hand and right-click the air to choose an activated
 
 Command travel is disabled by default: click a waystone or use a scroll to travel. Set `teleport.command-travel: true` to enable the `/lumistones` teleport menu and `/lumistones tp <id>` from anywhere. These paths still use regular XP costs, warmup, cooldown, discovery, and destination safety checks. Administration and management commands remain available. Existing configurations with `command-travel: true` retain that explicit setting; change it to `false` and reload to disable command travel.
 
-Travel has configurable warmup and cooldown. Movement or damage interrupts warmup. Mounted/gliding players cannot travel. A destination needs an empty two-block-high landing area, solid non-hazardous ground within three blocks, and space inside the world border. Missing worlds, blocked landings, and cancelled Bukkit teleport events do not charge XP or consume scrolls.
+Travel has configurable warmup and cooldown. During warmup, click **[/ls cancel]** in chat or type `/ls cancel` to stop your trip. Each chat link applies only to that trip. Cancellation works even when command travel is disabled and leaves your XP, money, scroll, and cooldown unchanged. Movement or damage also interrupts warmup. Mounted/gliding players cannot travel. A destination needs an empty two-block-high landing area, solid non-hazardous ground within three blocks, and space inside the world border. Missing worlds, blocked landings, and cancelled Bukkit teleport events do not charge XP or consume scrolls.
 
 Set `teleport.require-world-discovery: true` to require each player to visit a world
 before using Lumistones to travel there. Enter it through a portal or another
@@ -64,6 +64,7 @@ Aliases: `/lumistone`, `/ls`.
 | `/lumistones` | Open available destinations | `lumistones.use` |
 | `/lumistones list [query]` | List available IDs, names, and privacy. Filter by part of a name or the start of an ID. | `lumistones.use` |
 | `/lumistones tp <id>` | Travel to an available destination | `lumistones.use` |
+| `/lumistones cancel` | Stop your own teleport during warmup | Any player |
 | `/lumistones rename <name>` | Rename the stone you are looking at | Owner or `lumistones.admin` |
 | `/lumistones private <id> <true\|false>` | Toggle owner-only access | Owner or `lumistones.admin` |
 | `/lumistones remove <id>` | Retrieve a stone and its item | Owner or `lumistones.admin` |
