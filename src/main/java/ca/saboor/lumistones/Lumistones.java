@@ -527,7 +527,13 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                     String filter = filtering ? args[2].substring(7) : args.length > 3 ? args[3] : "all";
                     String sort = filtering ? args.length > 3 ? args[3] : "default" : args[2].substring(5);
                     if (!Dialogs.validFilter(filter) || !Dialogs.validSort(sort)) { tell(player, "Invalid destination filter or sort."); return true; }
-                    dialogs.destinations(player, stones.get(session.source()), session.scroll(), filter, sort);
+                    int page = 1;
+                    if (args.length > 4) {
+                        try { page = Integer.parseInt(args[4]); }
+                        catch (NumberFormatException ignored) { page = 0; }
+                        if (!filtering || args.length != 5 || page < 1) { tell(player, "Invalid destination page."); return true; }
+                    }
+                    dialogs.destinations(player, stones.get(session.source()), session.scroll(), filter, sort, page);
                     return true;
                 }
                 try { Stone target = stones.get(UUID.fromString(args[2])); if (target != null) travel(player, session, target); } catch (IllegalArgumentException ignored) { tell(player, "Invalid destination."); }
