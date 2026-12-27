@@ -88,6 +88,18 @@ class WorldDiscoveriesTest {
         assertFalse(plugin.worldDiscovered(player, destinationId));
     }
 
+    @Test void worldChangeRefreshesOnlyNewlyUnlockedOverlays() throws Exception {
+        config.set("teleport.require-world-discovery", true);
+        var model = mock(StoneModel.class);
+        var field = Lumistones.class.getDeclaredField("model");
+        field.setAccessible(true); field.set(plugin, model);
+        var change = new PlayerChangedWorldEvent(player, mock(World.class));
+        plugin.changedWorld(change);
+        plugin.changedWorld(change);
+        verify(model).refreshWorld(player, homeId);
+        verifyNoMoreInteractions(model);
+    }
+
     @Test void visitHistorySurvivesYamlRoundTripAndIsIndependentOfStones() throws Exception {
         assertTrue(visits.visit(playerId, homeId));
         assertFalse(visits.visit(playerId, homeId));
