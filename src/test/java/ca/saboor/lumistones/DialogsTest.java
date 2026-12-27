@@ -230,6 +230,48 @@ class DialogsTest {
         assertFalse(Lumistones.worldEnabled(config, "world"));
     }
 
+    @Test void bundledWorldSettingsDoNotEnableOmittedWorldsOrOverrideLegacyAliases() {
+        var config = new org.bukkit.configuration.file.YamlConfiguration();
+        var defaults = new org.bukkit.configuration.file.YamlConfiguration();
+        defaults.set("enabled-worlds.moon.name", "Moon");
+        defaults.set("enabled-worlds.moon.sprite", "minecraft:item/diamond");
+        defaults.set("enabled-worlds.home.name", "Default");
+        config.setDefaults(defaults);
+        config.set("enabled-worlds.home", "Town");
+        assertFalse(Lumistones.worldEnabled(config, "moon"));
+        assertEquals("moon", Dialogs.worldAlias(config, "moon"));
+        assertNull(Dialogs.worldSprite(config, "moon"));
+        assertEquals("Town", Dialogs.worldAlias(config, "home"));
+        config.options().copyDefaults(true);
+        assertTrue(Lumistones.worldEnabled(config, "moon"));
+        assertEquals("Moon", Dialogs.worldAlias(config, "moon"));
+        assertEquals("minecraft:item/diamond", Dialogs.worldSprite(config, "moon"));
+    }
+
+    @Test void emptyPathSegmentsCannotSelectAnotherWorld() {
+        var config = new org.bukkit.configuration.file.YamlConfiguration();
+        config.set("enabled-worlds.moon.name", "Moon");
+        config.set("enabled-worlds.moon.base.name", "Base");
+        for (String invalid : List.of("", ".moon", "moon.", "moon..base"))
+            assertFalse(Lumistones.worldEnabled(config, invalid));
+    }
+
+    @Test void worldLookupsAvoidCopyingTheWorldListAndObserveEdits() {
+        var config = spy(new org.bukkit.configuration.file.YamlConfiguration());
+        var section = spy(config.createSection("enabled-worlds"));
+        doReturn(section).when(config).getConfigurationSection("enabled-worlds");
+        section.set("moon.base.name", "Base");
+        section.set("moon.base.sprite", "minecraft:item/diamond");
+        assertTrue(Lumistones.worldEnabled(config, "moon.base"));
+        assertEquals("Base", Dialogs.worldAlias(config, "moon.base"));
+        assertEquals("minecraft:item/diamond", Dialogs.worldSprite(config, "moon.base"));
+        section.set("moon.base.name", "Station");
+        assertEquals("Station", Dialogs.worldAlias(config, "moon.base"));
+        section.set("moon.base", null);
+        assertFalse(Lumistones.worldEnabled(config, "moon.base"));
+        verify(section, never()).getValues(anyBoolean());
+    }
+
     @Test void worldIconAppearsBesideAliasAndSupportsConfiguredSprites() throws Exception {
         var config = new org.bukkit.configuration.file.YamlConfiguration();
         config.loadFromString("enabled-worlds:\n  custom.world:\n    name: Moon\n    sprite: minecraft:item/diamond\n");
