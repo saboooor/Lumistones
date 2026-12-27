@@ -14,8 +14,7 @@ import org.bukkit.inventory.*;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
-import java.io.*;
-import java.nio.file.*;
+import java.io.File;
 import java.util.*;
 
 public final class Lumistones extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
@@ -69,18 +68,21 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             for (Entity entity : chunk.getEntities()) if (model.stoneId(entity) != null) entity.remove();
     }
     private void load() {
-        File file = new File(getDataFolder(), "stones.yml"); YamlConfiguration data = new YamlConfiguration();
-        if (file.exists()) try { data.load(file); } catch (IOException | org.bukkit.configuration.InvalidConfigurationException e) { throw new IllegalStateException("Cannot read stones.yml; refusing to overwrite data", e); }
-        var section = data.getConfigurationSection("stones");
+        YamlConfiguration data = DataFiles.read(new File(getDataFolder(), "stones.yml"));
+        var section = DataFiles.section(data, "stones");
         if (section != null) for (String id : section.getKeys(false)) try {
             String root = "stones." + id + ".";
-            Stone stone = new Stone(UUID.fromString(id), UUID.fromString(data.getString(root + "owner")), UUID.fromString(data.getString(root + "world")), data.getInt(root + "x"), data.getInt(root + "y"), data.getInt(root + "z"), data.getString(root + "name", "Waystone"), data.getBoolean(root + "private"), bodyMaterial(data.getString(root + "body-block", "POLISHED_ANDESITE")), Math.max(1, Math.min(16, data.getInt(root + "anchor-height", anchorHeight()))), data.getBoolean(root + "owner-head", false), data.getBoolean(root + "public", false), data.getString(root + "menu-icon", "TRAVEL")); stones.put(stone.id(), stone);
+            Stone stone = new Stone(DataFiles.uuid(id, "stones"), DataFiles.uuid(data.get(root + "owner"), root + "owner"),
+                    DataFiles.uuid(data.get(root + "world"), root + "world"), DataFiles.coordinate(data, root + "x"),
+                    DataFiles.coordinate(data, root + "y"), DataFiles.coordinate(data, root + "z"),
+                    data.getString(root + "name", "Waystone"), DataFiles.flag(data, root + "private"),
+                    bodyMaterial(data.getString(root + "body-block", "POLISHED_ANDESITE")),
+                    Math.min(16, DataFiles.dimension(data, root + "anchor-height", anchorHeight())),
+                    DataFiles.flag(data, root + "owner-head"), DataFiles.flag(data, root + "public"),
+                    data.getString(root + "menu-icon", "TRAVEL"));
+            if (stones.putIfAbsent(stone.id(), stone) != null) throw new IllegalStateException("Duplicate stone ID");
         } catch (RuntimeException e) { throw new IllegalStateException("Invalid waystone record " + id + "; refusing to overwrite data", e); }
-        section = data.getConfigurationSection("discoveries");
-        if (section != null) for (String player : section.getKeys(false)) {
-            Set<UUID> ids = new HashSet<>(); for (String id : data.getStringList("discoveries." + player)) ids.add(UUID.fromString(id));
-            discoveries.put(UUID.fromString(player), ids);
-        }
+        discoveries.putAll(DataFiles.discoveries(data, "discoveries"));
         worldDiscoveries.load(data);
     }
     private void save() {

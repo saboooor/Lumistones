@@ -23,7 +23,7 @@ final class NaturalWaystones implements Listener {
         file = new File(plugin.getDataFolder(), "natural-generation.yml");
     }
     void enable() {
-        finished.addAll(DataFiles.read(file).getStringList("finished"));
+        DataFiles.ids(DataFiles.read(file), "finished").forEach(id -> finished.add(id.toString()));
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
     @EventHandler(priority = EventPriority.MONITOR)

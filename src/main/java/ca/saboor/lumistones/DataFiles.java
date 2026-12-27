@@ -1,10 +1,12 @@
 package ca.saboor.lumistones;
 
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 import java.io.File;
 import java.nio.file.*;
 import java.io.IOException;
+import java.util.*;
 
 final class DataFiles {
     private DataFiles() {}
@@ -14,6 +16,65 @@ final class DataFiles {
         catch (Exception e) { throw new IllegalStateException("Cannot read " + file + "; refusing to overwrite data", e); }
         return yaml;
     }
+
+    // Bukkit's convenience getters silently return empty collections or zero for wrong types.
+    // Missing optional sections are valid on first run and when upgrading older saves.
+    static ConfigurationSection section(ConfigurationSection data, String path) {
+        var section = data.getConfigurationSection(path);
+        if (section == null && data.contains(path)) throw invalid(path, "a mapping");
+        return section;
+    }
+
+    static int coordinate(ConfigurationSection data, String path) {
+        if (!data.isInt(path)) throw invalid(path, "an integer coordinate");
+        return data.getInt(path);
+    }
+
+    static int dimension(ConfigurationSection data, String path, int fallback) {
+        if (!data.contains(path)) return fallback;
+        if (!data.isInt(path) || data.getInt(path) < 1) throw invalid(path, "a positive integer");
+        return data.getInt(path);
+    }
+
+    static boolean flag(ConfigurationSection data, String path) {
+        if (data.contains(path) && !data.isBoolean(path)) throw invalid(path, "a boolean");
+        return data.getBoolean(path);
+    }
+
+    static UUID uuid(Object value, String path) {
+        if (value instanceof String text) {
+            try {
+                UUID id = UUID.fromString(text);
+                if (id.toString().equalsIgnoreCase(text)) return id;
+            } catch (IllegalArgumentException ignored) { }
+        }
+        throw invalid(path, "a UUID");
+    }
+
+    static Set<UUID> ids(ConfigurationSection data, String path) {
+        Set<UUID> ids = new HashSet<>();
+        if (!data.contains(path)) return ids;
+        List<?> values = data.getList(path);
+        if (values == null) throw invalid(path, "a list of UUIDs");
+        for (Object value : values) ids.add(uuid(value, path));
+        return ids;
+    }
+
+    static Map<UUID, Set<UUID>> discoveries(ConfigurationSection data, String path) {
+        Map<UUID, Set<UUID>> result = new HashMap<>();
+        var section = section(data, path);
+        if (section != null) for (String player : section.getKeys(false)) {
+            UUID id = uuid(player, path);
+            if (result.putIfAbsent(id, ids(data, path + "." + player)) != null)
+                throw invalid(path, "unique player IDs");
+        }
+        return result;
+    }
+
+    private static IllegalStateException invalid(String path, String expected) {
+        return new IllegalStateException("Invalid " + path + ", expected " + expected + "; refusing to overwrite data");
+    }
+
     static void write(JavaPlugin plugin, Path path, YamlConfiguration yaml) {
         try {
             Path temp = path.resolveSibling(path.getFileName() + ".tmp");
