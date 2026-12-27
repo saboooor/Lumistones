@@ -12,7 +12,9 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.MemoryConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
@@ -182,13 +184,14 @@ final class FlightZones implements Listener {
         Bukkit.getScheduler().runTask(plugin, () -> pickup(player, zone, marker));
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onInteract(PlayerInteractEvent event) {
         if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND || event.getAction() != org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK || event.getClickedBlock() == null) {
             return;
         }
+        if (event.useInteractedBlock() == Event.Result.DENY) return;
         FlightZone zone = zoneAtBlock(event.getClickedBlock());
-        if (zone == null || !event.getPlayer().hasPermission(PERMISSION_ADMIN)) {
+        if (zone == null || !plugin.permission(event.getPlayer(), PERMISSION_ADMIN)) {
             return;
         }
         event.setCancelled(true);

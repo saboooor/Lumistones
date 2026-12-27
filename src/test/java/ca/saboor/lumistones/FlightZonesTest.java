@@ -5,7 +5,11 @@ import org.bukkit.block.Block;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import java.lang.reflect.*;
@@ -28,6 +32,41 @@ class FlightZonesTest {
         this.<Map<String, FlightZones.FlightZone>>field(zones, "zones").put("plot", zone);
         player = mock(Player.class); when(player.getUniqueId()).thenReturn(UUID.randomUUID()); when(player.getGameMode()).thenReturn(GameMode.SURVIVAL);
         when(player.getLocation()).thenReturn(new Location(world, 0.5, 64, 0.5)); when(plugin.permission(player, FlightZones.PERMISSION_FLY)).thenReturn(true);
+    }
+    private PlayerInteractEvent markerClick() throws Exception {
+        var marker = mock(org.bukkit.block.Block.class);
+        when(marker.getWorld()).thenReturn(world);
+        when(marker.getY()).thenReturn(64);
+        this.<Map<Lumistones.BlockKey, String>>field(zones, "byBlock").put(Lumistones.BlockKey.from(marker), "plot");
+        when(plugin.permission(player, FlightZones.PERMISSION_ADMIN)).thenCallRealMethod();
+        return new PlayerInteractEvent(player, Action.RIGHT_CLICK_BLOCK, null, marker,
+                org.bukkit.block.BlockFace.UP, EquipmentSlot.HAND);
+    }
+    @Test void aGeneralAdministratorCanReopenTheMarkerEditor() throws Exception {
+        var event = markerClick();
+        when(player.hasPermission("lumistones.admin")).thenReturn(true);
+        zones.onInteract(event);
+        verify(plugin).showDialog(eq(player), any());
+        assertEquals(Event.Result.DENY, event.useInteractedBlock());
+    }
+    @Test void explicitDenialOverridesAdministrationOnMarkerClicks() throws Exception {
+        var event = markerClick();
+        when(player.hasPermission("lumistones.admin")).thenReturn(true);
+        when(player.isPermissionSet(FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        zones.onInteract(event);
+        verify(plugin, never()).showDialog(any(), any());
+        assertEquals(Event.Result.ALLOW, event.useInteractedBlock());
+    }
+    @Test void deniedBlockUseCannotOpenTheEditorButDeniedItemUseAloneCan() throws Exception {
+        var event = markerClick();
+        when(player.hasPermission(FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        event.setUseInteractedBlock(Event.Result.DENY);
+        zones.onInteract(event);
+        verify(plugin, never()).showDialog(any(), any());
+        event.setUseInteractedBlock(Event.Result.ALLOW);
+        event.setUseItemInHand(Event.Result.DENY);
+        zones.onInteract(event);
+        verify(plugin).showDialog(eq(player), any());
     }
     @Test void grantsAndRevokesOnlyFlightItOwns() throws Exception {
         update(zones); verify(player).setAllowFlight(true);
