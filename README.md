@@ -69,7 +69,7 @@ Aliases: `/lumistone`, `/ls`.
 | `/lumistones remove <id>` | Retrieve a stone and its item | Owner or `lumistones.admin` |
 | `/lumistones give [player] [waystone\|scroll]` | Give custom items; omit player to give yourself a stone | `lumistones.give` |
 | `/lumistones reload` | Reload configuration, recipes, loaded models, flight checks, and Floodgate detection | `lumistones.reload` |
-| `/lumistones flightzone give\|list\|remove <id>\|tp <id>` | Admin flight markers | `lumistones.flightzone.admin` |
+| `/lumistones flightzone give\|list\|here\|remove <id>\|tp <id>` | Admin flight markers | `lumistones.flightzone.admin` |
 
 `lumistones.use`, `lumistones.place`, and `lumistones.flightzone.fly` default to true. Administration permissions default to operators. `lumistones.admin` grants administration and ownership overrides unless an individual permission is explicitly denied.
 
@@ -146,6 +146,8 @@ recipe:
 Recipe shapes may be rectangular grids between 1×1 and 3×3. Every non-space symbol needs an item material. Invalid recipes are disabled with a server log message. Recipe book unlocks are updated on join/reload.
 
 ## Flight zones
+
+Run `/ls fz here` in game to check which flight zones cover your position. It lists every overlapping plot with its ID, owner, and inclusive X, Y, and Z block ranges. Use the ID to distinguish plots with the same name. The check leaves flight permissions unchanged.
 
 Use `/lumistones flightzone give` to receive an admin-only marker. It has no crafting recipe. Placement opens its edit menu; right-click to reopen. Java uses dialogs, and Floodgate clients use Bedrock forms. Edit the name, width, and height, or remove the zone to retrieve its item. Only flight-zone administrators can place, edit, remove, or break markers.
 
