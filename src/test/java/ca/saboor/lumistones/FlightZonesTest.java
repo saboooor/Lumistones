@@ -34,6 +34,68 @@ class FlightZonesTest {
         when(player.getLocation()).thenReturn(new Location(world, 100, 64, 0)); update(zones); verify(player).setAllowFlight(false);
         assertTrue(this.<Map<UUID, String>>field(zones, "granted").isEmpty());
     }
+    @Test void idleTickSkipsPlayersButStillExpiresGraceAndFlushesDirtyGrants() throws Exception {
+        this.<Map<String, FlightZones.FlightZone>>field(zones, "zones").clear();
+        var grace = this.<Map<UUID, Long>>field(zones, "fallGrace");
+        this.<Map<UUID, String>>field(zones, "granted").put(player.getUniqueId(), "removed");
+        var quit = mock(org.bukkit.event.player.PlayerQuitEvent.class);
+        when(quit.getPlayer()).thenReturn(player);
+        zones.onQuit(quit);
+        assertEquals(Boolean.TRUE, field(zones, "grantsDirty"));
+        grace.put(player.getUniqueId(), 0L);
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            invoke(zones, "tick");
+            bukkit.verifyNoInteractions();
+        }
+        assertTrue(grace.isEmpty());
+        assertEquals(Boolean.FALSE, field(zones, "grantsDirty"));
+    }
+    @Test void emptyZoneListStillRevokesRecoveredFlight() throws Exception {
+        this.<Map<String, FlightZones.FlightZone>>field(zones, "zones").clear();
+        this.<Set<UUID>>field(zones, "pendingRevoke").add(player.getUniqueId());
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::getOnlinePlayers).thenAnswer(ignored -> List.of(player));
+            invoke(zones, "tick");
+        }
+        verify(player).setAllowFlight(false);
+    }
+    @Test void activePlotSkipsUnrelatedZonesButStillChecksPermission() throws Exception {
+        update(zones);
+        verify(player).setAllowFlight(true);
+        var plots = this.<Map<String, FlightZones.FlightZone>>field(zones, "zones");
+        var watched = spy(new LinkedHashMap<String, FlightZones.FlightZone>());
+        watched.putAll(plots);
+        var registry = FlightZones.class.getDeclaredField("zones");
+        registry.setAccessible(true); registry.set(zones, watched);
+        when(player.getAllowFlight()).thenReturn(true);
+        update(zones);
+        when(plugin.permission(player, FlightZones.PERMISSION_FLY)).thenReturn(false);
+        update(zones);
+        verify(watched, never()).values();
+        verify(player).setAllowFlight(false);
+    }
+    @Test void recoveryAndTransferPreserveThePersistedGrantUntilTheLastExit() throws Exception {
+        UUID id = player.getUniqueId();
+        this.<Set<UUID>>field(zones, "pendingRevoke").add(id);
+        when(player.getAllowFlight()).thenReturn(true);
+        update(zones);
+        var plots = this.<Map<String, FlightZones.FlightZone>>field(zones, "zones");
+        var grants = this.<Map<UUID, String>>field(zones, "granted");
+        assertEquals("plot", grants.get(id));
+        assertEquals(Boolean.FALSE, field(zones, "grantsDirty"));
+        plots.put("other", new FlightZones.FlightZone("other", "Overlap", id, "Owner",
+                new Lumistones.BlockKey(world.getUID(), 2, 64, 0), 4, 5));
+        when(player.getLocation()).thenReturn(new Location(world, 2, 64, 0));
+        plots.remove("plot");
+        update(zones);
+        assertEquals("other", grants.get(id));
+        assertEquals(Boolean.FALSE, field(zones, "grantsDirty"));
+        verify(player, never()).setAllowFlight(anyBoolean());
+        plots.clear();
+        update(zones);
+        verify(player).setAllowFlight(false);
+        assertEquals(Boolean.TRUE, field(zones, "grantsDirty"));
+    }
     @Test void externalFlightIsNeverTakenOverOrRevoked() throws Exception {
         when(player.getAllowFlight()).thenReturn(true); update(zones);
         when(player.getLocation()).thenReturn(new Location(world, 100, 64, 0)); update(zones);
