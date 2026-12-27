@@ -34,11 +34,11 @@ import org.bukkit.scheduler.BukkitTask;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -370,11 +370,19 @@ final class FlightZones implements Listener {
         return null;
     }
 
-    private Optional<FlightZone> findZone(String input) {
-        String lower = input.toLowerCase(Locale.ROOT);
-        return zones.values().stream()
-            .filter(zone -> zone.id.equalsIgnoreCase(input) || zone.name.toLowerCase(Locale.ROOT).contains(lower))
-            .findFirst();
+    private FlightZone findZone(CommandSender sender, String[] args) {
+        String input = String.join(" ", Arrays.copyOfRange(args, 2, args.length)).strip();
+        if (!input.isEmpty()) {
+            for (FlightZone zone : zones.values()) if (zone.id.equalsIgnoreCase(input)) return zone;
+            var matches = zones.values().stream().filter(zone -> zone.name.equalsIgnoreCase(input)).limit(2).toList();
+            if (matches.isEmpty()) {
+                String lower = input.toLowerCase(Locale.ROOT);
+                matches = zones.values().stream().filter(zone -> zone.name.toLowerCase(Locale.ROOT).contains(lower)).limit(2).toList();
+            }
+            if (matches.size() == 1) return matches.getFirst();
+        }
+        sender.sendMessage(plugin.error("No unique flight zone matched. Use the ID from /lumistones flightzone list."));
+        return null;
     }
 
     private List<FlightZone> sortedZones() {
@@ -525,11 +533,8 @@ final class FlightZones implements Listener {
             sender.sendMessage(plugin.error("Usage: /lumistones flightzone remove <id>"));
             return;
         }
-        FlightZone zone = findZone(args[2]).orElse(null);
-        if (zone == null) {
-            sender.sendMessage(plugin.error("No flight zone matched " + args[2] + "."));
-            return;
-        }
+        FlightZone zone = findZone(sender, args);
+        if (zone == null) return;
         if (sender instanceof Player player) {
             pickup(player, zone);
             return;
@@ -551,9 +556,10 @@ final class FlightZones implements Listener {
             player.sendMessage(plugin.error("Usage: /lumistones flightzone tp <id>"));
             return;
         }
-        FlightZone zone = findZone(args[2]).orElse(null);
-        World world = zone == null ? null : Bukkit.getWorld(zone.block.worldId());
-        if (zone == null || world == null) {
+        FlightZone zone = findZone(sender, args);
+        if (zone == null) return;
+        World world = Bukkit.getWorld(zone.block.worldId());
+        if (world == null) {
             player.sendMessage(plugin.error("That flight zone is not available."));
             return;
         }

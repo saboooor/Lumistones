@@ -1,6 +1,8 @@
 package ca.saboor.lumistones;
 
 import org.bukkit.*;
+import org.bukkit.block.Block;
+import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityDamageEvent;
@@ -61,6 +63,49 @@ class FlightZonesTest {
         assertTrue(zone.contains(new Location(world, -1, 63, -1))); assertTrue(zone.contains(new Location(world, 2.99, 67.99, 2.99)));
         assertFalse(zone.contains(new Location(world, 3, 64, 0))); assertFalse(zone.contains(new Location(world, 0, 68, 0))); assertFalse(zone.contains(new Location(world, 0, 62.99, 0)));
         World other = mock(World.class); when(other.getUID()).thenReturn(UUID.randomUUID()); assertFalse(zone.contains(new Location(other, 0, 64, 0)));
+    }
+    private Map<String, FlightZones.FlightZone> addSecondPlot(String name) throws Exception {
+        var plots = this.<Map<String, FlightZones.FlightZone>>field(zones, "zones");
+        var second = new FlightZones.FlightZone("abcd1234", name, UUID.randomUUID(), "Owner",
+                new Lumistones.BlockKey(world.getUID(), 10, 64, 0), 4, 5);
+        plots.put(second.id, second);
+        return plots;
+    }
+    @Test void ambiguousRemovalLeavesBothMarkersIntact() throws Exception {
+        var plots = addSecondPlot("Build Plot");
+        var console = mock(CommandSender.class);
+        when(plugin.permission(console, FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            zones.handleCommand(console, new String[]{"flightzone", "remove", "Build"});
+            zones.handleCommand(console, new String[]{"fz", "delete", "Build", "Plot"});
+            assertEquals(Set.of("plot", "abcd1234"), plots.keySet());
+            bukkit.verifyNoInteractions();
+        }
+    }
+    @Test void exactMultiWordNameWinsOverLongerNamesForRemoval() throws Exception {
+        var plots = addSecondPlot("Build Plot East");
+        var console = mock(CommandSender.class);
+        when(plugin.permission(console, FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        var marker = mock(Block.class);
+        when(world.getBlockAt(0, 64, 0)).thenReturn(marker);
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.getWorld(world.getUID())).thenReturn(world);
+            zones.handleCommand(console, new String[]{"flightzone", "remove", "bUiLd", "Plot"});
+            assertEquals(Set.of("abcd1234"), plots.keySet());
+            verify(marker).setType(Material.AIR, false);
+        }
+    }
+    @Test void teleportAcceptsAnIdOrUniqueNameAndRejectsAmbiguousFragments() throws Exception {
+        addSecondPlot("Build Plot East");
+        when(plugin.permission(player, FlightZones.PERMISSION_ADMIN)).thenReturn(true);
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.getWorld(world.getUID())).thenReturn(world);
+            zones.handleCommand(player, new String[]{"flightzone", "tp", "Build"});
+            verify(player, never()).teleport(any(Location.class));
+            zones.handleCommand(player, new String[]{"flightzone", "tp", "ABCD1234"});
+            zones.handleCommand(player, new String[]{"flightzone", "tp", "Plot", "East"});
+            verify(player, times(2)).teleport(new Location(world, 10.5, 65, .5));
+        }
     }
     private EntityDamageEvent fallEvent() { EntityDamageEvent event = mock(EntityDamageEvent.class); when(event.getEntity()).thenReturn(player); when(event.getCause()).thenReturn(EntityDamageEvent.DamageCause.FALL); return event; }
     private void update(FlightZones target) throws Exception { var method = FlightZones.class.getDeclaredMethod("updatePlayer", Player.class); method.setAccessible(true); method.invoke(target, player); }
