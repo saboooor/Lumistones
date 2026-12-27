@@ -32,6 +32,7 @@ class StoneBreakingTest {
         set("index", index);
         set("stones", index.byId);
         set("retrieving", new HashSet<UUID>());
+        set("placing", new HashMap<UUID, Stone>());
         doReturn("Denied").when(plugin).info(anyString());
     }
     private void set(String name, Object value) throws Exception {
