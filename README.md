@@ -167,6 +167,8 @@ Use `/lumistones flightzone give` to receive an admin-only marker. It has no cra
 
 Width is the full square footprint centered on the marker. The bottom layer is the block directly below the marker. Height counts upward from that layer; the upper boundary is excluded. Players with `lumistones.flightzone.fly` receive flight inside a zone and lose only the flight this plugin granted when they leave. Pre-existing flight from another plugin/rank is not taken over. Creative and spectator flight is preserved. Overlapping zones keep flight active while a player remains in an eligible zone.
 
+`/ls fz tp <id>` lands directly on the marker. Keep two air blocks above it. The command leaves you in place if the landing is blocked, outside the world border or build limits, or lacks safe support.
+
 Outstanding grants are persisted, allowing restart/crash recovery. When flight is taken away mid-air, fall damage is ignored for the configured grace interval. Markers are protected from explosions, pistons, burning, fading, and fluids. Player retrieval uses Bukkit block-break events so protection plugins can reject it.
 
 ```yaml
