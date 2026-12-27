@@ -6,7 +6,17 @@ Paper waystones with craftable items, display-entity monuments, per-player disco
 
 Requires **Paper 1.21.10 and Java 21**. Run `./gradlew build`, put `build/libs/Lumistones-1.3.0.jar` in `plugins/`, and restart. The plugin compiles against Paper API with compileOnly scope; the server supplies it at runtime. Other Minecraft versions have not been tested. The Gradle wrapper supports running the build with Java 26; compilation and tests use the Java 21 toolchain. If your IDE still reports `Unsupported class file major version 70`, reload the Gradle project and select the project wrapper as its Gradle distribution.
 
-The plugin creates `plugins/Lumistones/config.yml`, `stones.yml`, and `flight-zones.yml`. Back up the two data files alongside your worlds. They contain stone ownership, discovery records, flight areas, and outstanding flight grants. Existing Lumistones stone data stays compatible. New settings fall back to defaults if your existing config lacks them; add the relevant entries from `src/main/resources/config.yml` to customize them.
+On first startup, Lumistones installs `config.yml` and `model.yml` in `plugins/Lumistones/`. Compare existing installations with the [bundled configuration](src/main/resources/config.yml) when upgrading. In particular, check that `enabled-worlds` lists each world folder where you want waystones to work.
+
+Back up the entire `plugins/Lumistones/` directory with the corresponding worlds. The plugin writes these files as it saves data.
+
+| File | What it preserves |
+| --- | --- |
+| `stones.yml` | Placed stones, ownership, appearance, access, activations, and world visits |
+| `flight-zones.yml` | Flight plots and outstanding flight grants needed for recovery |
+| `natural-generation.yml` | Completed structure attempts, including those for stones players later removed |
+
+For a restore, stop the server, restore the worlds and plugin files from the same backup, then start the server. `/lumistones reload` refreshes settings and models. The plugin reads saved stone, flight, and generation records at startup.
 
 For Bedrock clients, install Floodgate alongside Geyser. Lumistones detects Floodgate players and converts its menus into native Bedrock forms. Java players keep native Minecraft dialogs. Without Floodgate, use the command fallback. Floodgate remains optional; its libraries are not bundled in the plugin JAR.
 
@@ -82,6 +92,7 @@ ID/name resolution accepts full UUIDs, unique UUID prefixes, and unique names. A
 
 | Setting | Default | Effect |
 | --- | --- | --- |
+| `enabled-worlds` | `world`, `world_nether`, `world_the_end` | World folder names that allow waystones. Each entry can set a menu `name` and `sprite`. |
 | `xp.enabled` | `true` | Enable or disable travel costs |
 | `xp.blocks-per-level` | `1000` | Distance per XP level, rounded up |
 | `xp.minimum-cost` / `xp.maximum-cost` | `{levels: 1}` / `{levels: 3}` | Same-world bounds for each currency |
@@ -91,8 +102,8 @@ ID/name resolution accepts full UUIDs, unique UUID prefixes, and unique names. A
 | `teleport.command-travel` | `false` | Allow menu/command travel from anywhere |
 | `teleport.cross-world` | `true` | Permit travel between worlds |
 | `teleport.require-world-discovery` | `false` | Require a prior visit to each destination world, including for global stones |
-| `teleport.cooldown-seconds` | `5` | Recharge after successful travel |
-| `teleport.warmup-seconds` | `2` | Delay before teleport |
+| `teleport.cooldown-seconds` | `0` | Recharge after successful travel |
+| `teleport.warmup-seconds` | `0` | Delay before teleport. Zero schedules travel on the next server tick. |
 | `teleport-sound` | `ENTITY_ENDERMAN_TELEPORT` | Bukkit sound name; plays at the destination lumistone for nearby players after successful travel; `NONE` disables it |
 | `minimum-distance-blocks` | `64` | Minimum three-dimensional spacing within a world; zero disables |
 | `require-sneak-to-manage` | `true` | Owners must sneak-click to manage |
@@ -181,7 +192,9 @@ Lumistones implements the waystone/warp-scroll gameplay and flight-zone features
 
 ## Validation
 
-`./gradlew build` runs 46 tests covering editable model validation, Paper dialog construction and sprite labels, real Cumulus form builders and response decoding, server-thread form callbacks, closed/invalid forms, spacing, deterministic structure spawning chances and identities, configurable recipes, discovery and owner-only access, permission checks, ownership and protection checks for mining, XP/scroll charging, flight ownership, geometry, fall grace, persisted grant recovery.
+Run `./gradlew clean build` to compile the plugin, build its JAR, and run the Java tests. These cover Paper dialogs, Cumulus forms, model settings, placement, generation, access, travel costs, and flight recovery. Open `build/reports/tests/test/index.html` for individual results.
+
+To test the Blockbench converter separately, install `scripts/requirements.txt` and run `python3 -B -m unittest discover -s scripts -p 'test_blockbench_model.py'`.
 
 Live Paper/Floodgate/client gameplay has not been exercised in this workspace. Check crafting, discovery, XP/scroll settings, privacy, protection-plugin interaction, command travel settings, cross-world travel, flight entry/exit, server restarts, and chunk reloads in a test world before deployment.
 
@@ -189,7 +202,7 @@ Behavior references: [Waystones](https://mods.twelveiterations.com/minecraft/way
 
 Natural waystones can spawn in newly populated chunks. `natural-generation.enabled` controls this feature; the `structures` map uses Minecraft structure keys and percentages. Defaults are 25% for each village type, 15% for desert/jungle temples, and 10% for outposts, ancient cities, and end cities. Set a percentage to `0` to disable that type or `100` to always attempt placement. Other vanilla or datapack structure keys can be added.
 
-An empty `natural-generation.worlds` list allows all worlds; otherwise list world folder names. Natural stones always require discovery by clicking them. Natural stones have no player owner, so only administrators can rename, change private access, or retrieve them.
+An empty `natural-generation.worlds` list allows generation in every world listed under `enabled-worlds`. To restrict generation further, list a subset of those folder names. Natural stones always require discovery by clicking them. Natural stones have no player owner, so only administrators can rename, change private access, or retrieve them.
 
 Placement requires solid, nonhazardous support, three clear blocks, a neighboring landing spot, world-border clearance, and the configured minimum distance. It never overwrites structure blocks or loads neighboring chunks. A successful chance roll can still yield no stone if no suitable space exists. Each structure has a stable identity; completed attempts are saved in `natural-generation.yml`, preventing rerolls and respawning removed stones. Previously generated chunks are not retrofitted. Configuration reload applies to future attempts; already recorded outcomes stay fixed.
 
