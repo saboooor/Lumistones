@@ -16,15 +16,27 @@ record StoneData(Stone stone, Set<UUID> discoverers) {
         data.set("discoverers", discoverers.stream().map(UUID::toString).sorted().toList());
         return data.saveToString();
     }
+    private static UUID savedId(Object value) {
+        if (!(value instanceof String text)) throw new IllegalArgumentException("Expected a UUID");
+        UUID id = UUID.fromString(text);
+        if (!id.toString().equalsIgnoreCase(text)) throw new IllegalArgumentException("Incomplete UUID");
+        return id;
+    }
     static StoneData decode(String encoded, UUID world, int x, int y, int z) {
         try {
             var data = new YamlConfiguration(); data.loadFromString(encoded);
-            var stone = new Stone(UUID.fromString(data.getString("id")), UUID.fromString(data.getString("owner")),
+            if (!data.isString("name") || data.getString("name").isBlank() || !data.isInt("height")
+                    || data.getInt("height") < 1 || data.getInt("height") > 16
+                    || !data.isBoolean("private") || !data.isBoolean("public") || !data.isList("discoverers")
+                    || (data.contains("head") && !data.isBoolean("head"))
+                    || (data.contains("icon") && !data.isString("icon")))
+                throw new IllegalArgumentException("Incomplete saved lumistone");
+            var stone = new Stone(savedId(data.get("id")), savedId(data.get("owner")),
                     world, x, y, z, data.getString("name"), data.getBoolean("private"),
-                    Material.valueOf(data.getString("body")), Math.max(1, Math.min(16, data.getInt("height"))),
+                    Material.valueOf(data.getString("body")), data.getInt("height"),
                     data.getBoolean("head"), data.getBoolean("public"), data.getString("icon"));
             Set<UUID> discoverers = new HashSet<>();
-            for (String id : data.getStringList("discoverers")) discoverers.add(UUID.fromString(id));
+            for (Object id : data.getList("discoverers")) discoverers.add(savedId(id));
             return new StoneData(stone, Set.copyOf(discoverers));
         } catch (Exception exception) { throw new IllegalArgumentException("Invalid saved lumistone", exception); }
     }
