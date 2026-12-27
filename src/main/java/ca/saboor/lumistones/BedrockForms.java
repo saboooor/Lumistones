@@ -63,13 +63,15 @@ final class BedrockForms {
                     int selected = ((Number) (custom ? responseClass.getMethod("asDropdown", int.class).invoke(response, inputs.size()) : responseClass.getMethod("clickedButtonId").invoke(response))).intValue();
                     if (selected < 0 || selected >= buttons.size()) return;
                     Map<String, String> values = new HashMap<>();
+                    int nameLimit = TravelRules.WAYSTONE_NAME_LIMIT;
                     for (int i = 0; i < inputs.size(); i++) {
                         Input input = inputs.get(i);
+                        if (input instanceof TextInput text && text.key().equals("name")) nameLimit = text.maxLength();
                         String method = input instanceof TextInput ? "asInput" : input instanceof BooleanInput ? "asToggle" : "asSlider";
                         Object value = responseClass.getMethod(method, int.class).invoke(response, i);
                         values.put(input.key(), String.valueOf(value));
                     }
-                    String command = command(buttons.get(selected).action(), values);
+                    String command = command(buttons.get(selected).action(), values, nameLimit);
                     if (command == null || !plugin.isEnabled()) return;
                     // Floodgate callbacks may run on a network thread; never touch Bukkit state there.
                     Bukkit.getScheduler().runTask(plugin, () -> { if (player.isOnline()) plugin.executeUiCommand(player, command); });
@@ -88,10 +90,16 @@ final class BedrockForms {
         return label + (button.label().xpLevels() == null || button.label().xpLevels() <= 0 ? "" : button.label().xpLevels() + " XP") + (button.ownerName() == null ? "" : " · Owner: " + button.ownerName()) + (button.label().afterOwner() == null ? "" : button.label().afterOwner().toPlainText());
     }
     static String command(Action action, Map<String, String> values) {
+        return command(action, values, TravelRules.WAYSTONE_NAME_LIMIT);
+    }
+    private static String command(Action action, Map<String, String> values, int nameLimit) {
         if (action == null) return null;
         String command = action.command();
-        if (action.dynamic()) for (var entry : values.entrySet())
-            command = command.replace("$(" + entry.getKey() + ")", Set.of("atlas", "sprite").contains(entry.getKey()) ? entry.getValue().trim() : TravelRules.cleanName(entry.getValue()));
+        if (action.dynamic()) for (var entry : values.entrySet()) {
+            String value = Set.of("atlas", "sprite").contains(entry.getKey()) ? entry.getValue().trim()
+                    : TravelRules.cleanName(entry.getValue(), nameLimit);
+            command = command.replace("$(" + entry.getKey() + ")", value);
+        }
         return command;
     }
 

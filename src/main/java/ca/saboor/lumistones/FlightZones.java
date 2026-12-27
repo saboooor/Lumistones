@@ -53,6 +53,7 @@ final class FlightZones implements Listener {
     static final String PERMISSION_FLY = "lumistones.flightzone.fly";
 
     private static final String INPUT_NAME = "name";
+    private static final int NAME_LIMIT = 40;
     private static final String INPUT_WIDTH = "width";
     private static final String INPUT_HEIGHT = "height";
     /** Used when an older config.yml has no flight-zone section, so every lookup falls back to its default. */
@@ -415,7 +416,7 @@ final class FlightZones implements Listener {
         editSessions.put(player.getUniqueId(), session);
         var base = Dialogs.base("Flight Zone", "Everyone with flight permission inside this area gets flight until they leave. " + zone.describeBounds());
         base.inputs(List.of(
-            new DialogView.TextInput(INPUT_NAME, new DialogView.TextComponent("Name")).initial(zone.name).maxLength(40),
+            new DialogView.TextInput(INPUT_NAME, new DialogView.TextComponent("Name")).initial(zone.name).maxLength(NAME_LIMIT),
             new DialogView.NumberRangeInput(INPUT_WIDTH, new DialogView.TextComponent("Width"), 1, Math.max(2, maxWidthValue())).initial((float)Math.min(zone.width, maxWidthValue())).step(1f),
             new DialogView.NumberRangeInput(INPUT_HEIGHT, new DialogView.TextComponent("Height"), 1, Math.max(2, maxHeightValue())).initial((float)Math.min(zone.height, maxHeightValue())).step(1f)
         ));
@@ -604,11 +605,8 @@ final class FlightZones implements Listener {
     }
 
     private String sanitizeZoneName(String input) {
-        String trimmed = input == null ? "" : TravelRules.cleanName(input);
-        if (trimmed.isEmpty()) {
-            return "Flight Plot";
-        }
-        return trimmed.length() > 40 ? trimmed.substring(0, 40) : trimmed;
+        String trimmed = input == null ? "" : TravelRules.cleanName(input, NAME_LIMIT);
+        return trimmed.isEmpty() ? "Flight Plot" : trimmed;
     }
 
     private int clampWidth(int value) {

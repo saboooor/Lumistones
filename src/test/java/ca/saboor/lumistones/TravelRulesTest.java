@@ -41,4 +41,16 @@ class TravelRulesTest {
         assertEquals(32, TravelRules.cleanName("x".repeat(100)).length());
         assertEquals("", TravelRules.cleanName("§\n/@"));
     }
+    @Test void truncationKeepsWholeUnicodeLettersAndProducesReadableYaml() throws Exception {
+        String letter = Character.toString(0x20000);
+        String prefix = "a".repeat(31);
+        String name = TravelRules.cleanName(prefix + letter + " extra");
+        var saved = new org.bukkit.configuration.file.YamlConfiguration();
+        saved.set("name", name);
+        var loaded = new org.bukkit.configuration.file.YamlConfiguration();
+        loaded.loadFromString(saved.saveToString());
+        assertEquals(prefix, loaded.getString("name"));
+        assertEquals("a".repeat(30) + letter, TravelRules.cleanName("a".repeat(30) + letter + "x"));
+        assertEquals(prefix, TravelRules.cleanName(prefix + " extra"));
+    }
 }
