@@ -217,23 +217,31 @@ parts:
 
 ## Editing in Blockbench
 
-Open `models/Lumistone.bbmodel` in Blockbench as a **Generic Model**. Move, resize, rotate, add, and delete cubes, then save the `.bbmodel`. One block equals 16 Blockbench units; the world anchor is at `[0, 0, 0]`. The bundled model embeds vanilla Minecraft textures, so it opens with textured previews.
+Open `model.bbmodel` from the repository root in Blockbench as a **Generic Model**. Move, resize, rotate, add, and delete cubes, then save the `.bbmodel`. One block equals 16 Blockbench units; the world anchor is at `[0, 0, 0]`. The bundled model embeds vanilla Minecraft textures, so it opens with textured previews.
 
 Keep cube names in the form `pillar [block:CHISELED_STONE_BRICKS]`. To change its material, edit the material in the name. New cubes can use `crystal [block:AMETHYST_BLOCK]`. Item-display parts use `crystal [item:AMETHYST_SHARD:123]`, where `123` is custom model data; these are bounding-cube previews, not the actual item geometry. Renaming or painting preview textures does not change the in-game material.
 
-Install the converter dependency, then convert your saved model:
+Install the converter dependency and check the saved model before importing it.
 
 ```sh
 python3 -m pip install -r scripts/requirements.txt
-python3 scripts/blockbench_model.py import models/Lumistone.bbmodel src/main/resources/model.yml
+python3 scripts/blockbench_model.py check model.bbmodel
 ```
 
-For a running server, use `plugins/Lumistones/model.yml` as the output path, then run `/lumistones reload`. Keep `model.custom-model-data: 0` to display the converted parts. The converter preserves label settings from an existing output file.
+The check reads the model without writing files or downloading textures. It reports the number of exported parts and exits with a nonzero status on invalid geometry, names, or unsupported transforms. It checks the same part limits as the import command, including the 128-part maximum and 360-block limit per axis after applying pivots. Paper still verifies material availability when it loads the model.
 
-To open your current YAML model in Blockbench:
+To replace the parts in the bundled YAML, run the import command.
 
 ```sh
-python3 scripts/blockbench_model.py export src/main/resources/model.yml models/Lumistone.bbmodel
+python3 scripts/blockbench_model.py import model.bbmodel src/main/resources/model.yml
+```
+
+For a running server, use `plugins/Lumistones/model.yml` as the output path, then run `/lumistones reload`. Keep `model.custom-model-data: 0` to display the converted parts. The converter preserves label and rune settings from an existing output file.
+
+To open your current YAML model in Blockbench, export a separate preview.
+
+```sh
+python3 scripts/blockbench_model.py export src/main/resources/model.yml preview.bbmodel
 ```
 
 Cube pivot rotations are converted into native display transforms. Rotated groups, meshes, cube inflation, and zero-size cubes are rejected; bake group rotations into individual cubes and inflation into dimensions first. Per-face UV artwork and animations are not converted: native block parts use Minecraft's block textures. Conversion checks run with `python3 -m unittest discover -s scripts -p 'test_blockbench_model.py'`.
@@ -241,9 +249,9 @@ Cube pivot rotations are converted into native display transforms. Rotated group
 Texture-aware exports read your installed Minecraft client JAR or a folder of PNGs, using the same embedded-texture approach as Vehicles:
 
 ```sh
-python3 scripts/blockbench_model.py export src/main/resources/model.yml models/Lumistone.bbmodel --client-jar /path/to/minecraft-client.jar
+python3 scripts/blockbench_model.py export src/main/resources/model.yml preview.bbmodel --client-jar /path/to/minecraft-client.jar
 # Or supply material PNG files such as polished_deepslate.png:
-python3 scripts/blockbench_model.py export src/main/resources/model.yml models/Lumistone.bbmodel --textures /path/to/textures
+python3 scripts/blockbench_model.py export src/main/resources/model.yml preview.bbmodel --textures /path/to/textures
 ```
 
 Textures from `--textures` take precedence over client assets. Missing textures fall back to color previews and print a notice. Textures are embedded in the saved `.bbmodel`; Blockbench does not need access to the original files afterward. Preview texture edits still do not change native Minecraft display materials.
@@ -251,9 +259,9 @@ Textures from `--textures` take precedence over client assets. Missing textures 
 To download the client automatically from Mojang, pass `--client-jar` without a path:
 
 ```sh
-python3 scripts/blockbench_model.py export src/main/resources/model.yml models/Lumistone.bbmodel --client-jar
+python3 scripts/blockbench_model.py export src/main/resources/model.yml preview.bbmodel --client-jar
 # Choose a different Minecraft version:
-python3 scripts/blockbench_model.py export src/main/resources/model.yml models/Lumistone.bbmodel --client-jar --minecraft-version 1.21.11
+python3 scripts/blockbench_model.py export src/main/resources/model.yml preview.bbmodel --client-jar --minecraft-version 1.21.11
 ```
 
 The default download version is `1.21.10`. Downloads use Mojang's version manifest, verify the expected file size and SHA-1, and cache the client under `$XDG_CACHE_HOME/lumistones` (or `~/.cache/lumistones`). Verified cached clients work without network access. Supplying a path after `--client-jar` continues to use that local JAR instead.

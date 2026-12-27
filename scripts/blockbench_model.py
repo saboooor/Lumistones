@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert Lumistones model.yml to/from a Blockbench generic .bbmodel.
+"""Convert Lumistones model.yml to/from a Blockbench generic .bbmodel, or check a .bbmodel without writing files.
 Requires PyYAML: python3 -m pip install -r scripts/requirements.txt
 """
 import argparse
@@ -160,17 +160,32 @@ def export_model(source, target, textures_dir=None, client_jar=None):
     Path(target).write_text(json.dumps(model, indent=2) + '\n')
 
 
-def import_model(source, target):
+def _vector(values, field):
+    if not isinstance(values, list) or len(values) != 3 or any(
+            type(v) not in (int, float) or not math.isfinite(v) for v in values):
+        raise ValueError(f'{field} needs three finite numbers')
+    return values
+
+
+def _read_blockbench(source):
     model = json.loads(Path(source).read_text())
+    if not isinstance(model, dict) or not isinstance(model.get('elements'), list):
+        raise ValueError('Expected a Blockbench model with an elements list')
     def groups(nodes):
+        if not isinstance(nodes, list):
+            raise ValueError('Expected a list of groups or child elements')
         for node in nodes:
             if isinstance(node, dict):
-                if any(abs(v) > 1e-8 for v in node.get('rotation', [0, 0, 0])):
+                rotation = _vector(node.get('rotation', [0, 0, 0]), 'Group rotation')
+                if any(abs(v) > 1e-8 for v in rotation):
                     raise ValueError('Rotated groups are unsupported. Bake group rotations into cubes before conversion.')
                 groups(node.get('children', []))
     groups(model.get('outliner', []))
+    groups(model.get('groups', []))
     parts = {}
-    for cube in model['elements']:
+    for index, cube in enumerate(model['elements'], 1):
+        if not isinstance(cube, dict):
+            raise ValueError(f'Element {index} must be a cube')
         if cube.get('export', True) is False:
             continue
         if cube.get('type', 'cube') != 'cube':
@@ -188,46 +203,74 @@ def import_model(source, target):
         if body_block: key = key.removesuffix(' {body_block}').strip()
         if '.' in key or key in parts:
             raise ValueError(f'Part names must be unique and contain no dots: {key}')
-        start, end = cube['from'], cube['to']
-        if any(not math.isfinite(v) for v in start + end + cube.get('rotation', []) + cube.get('origin', [])):
-            raise ValueError('Coordinates must be finite')
+        if material in {'AIR', 'CAVE_AIR', 'VOID_AIR'}:
+            raise ValueError(f'{key} cannot use air as a display material')
+        if kind == 'block' and custom is not None:
+            raise ValueError(f'{key} custom model data requires an item display')
+        start = _vector(cube.get('from'), f'{key} from')
+        end = _vector(cube.get('to'), f'{key} to')
         size = [(end[i] - start[i]) / 16 for i in range(3)]
         if any(v <= 0 for v in size):
             raise ValueError('Cubes must have positive dimensions; inflate and mirrored cubes are unsupported.')
         if cube.get('inflate', 0):
             raise ValueError('Bake cube inflate into dimensions before conversion.')
-        pivot = cube.get('origin', [0, 0, 0])
-        rotation = matrix(cube.get('rotation', [0, 0, 0]), True)
+        pivot = _vector(cube.get('origin', [0, 0, 0]), f'{key} origin')
+        rotation = matrix(_vector(cube.get('rotation', [0, 0, 0]), f'{key} rotation'), True)
         reference = [(start[i] + end[i]) / 2 for i in range(3)] if kind == 'item' else start
         moved = transform(rotation, [reference[i] - pivot[i] for i in range(3)])
         part = {'type': kind, 'material': material, 'translation': [round((pivot[i] + moved[i]) / 16, 8) for i in range(3)],
                 'rotation': angles(rotation), 'scale': [round(v, 8) for v in size]}
+        # ModelSettings checks the converted values in blocks, after applying cube pivots.
+        if any(not 0 < v <= 360 for v in part['scale']):
+            raise ValueError(f'{key} scale must be positive and at most 360 blocks on each axis')
+        if any(not -360 <= v <= 360 for v in part['translation']):
+            raise ValueError(f'{key} translation must be within 360 blocks on each axis')
         if body_block: part['material-placeholder'] = 'body_block'
         if kind == 'item':
             part['custom-model-data'] = int(custom or 0)
+            if part['custom-model-data'] > 2147483647:
+                raise ValueError(f'{key} custom model data must fit in a signed 32-bit integer')
         parts[key] = part
     if not parts or len(parts) > 128:
         raise ValueError('Models require between 1 and 128 exported parts')
+    return model, parts
+
+
+def import_model(source, target):
+    model, parts = _read_blockbench(source)
     destination = Path(target)
-    label = yaml.safe_load(destination.read_text()).get('label', {}) if destination.exists() else model.get('lumistones_label', {'enabled': True, 'scale': .4, 'view-range': .5})
-    runes = yaml.safe_load(destination.read_text()).get('runes', {}) if destination.exists() else model.get('lumistones_runes', {})
+    previous = yaml.safe_load(destination.read_text()) if destination.exists() else None
+    if previous is not None and not isinstance(previous, dict):
+        raise ValueError('Existing model.yml must contain a mapping')
+    label = previous.get('label', {}) if previous is not None else model.get('lumistones_label', {'enabled': True, 'scale': .4, 'view-range': .5})
+    runes = previous.get('runes', {}) if previous is not None else model.get('lumistones_runes', {})
     destination.write_text(yaml.safe_dump({'label': label, 'runes': runes, 'parts': parts}, sort_keys=False))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['export', 'import'])
+    parser.add_argument('action', choices=['export', 'import', 'check'])
     parser.add_argument('source', type=Path)
-    parser.add_argument('target', type=Path)
+    parser.add_argument('target', type=Path, nargs='?', help='Required for import and export, omitted for check')
     parser.add_argument('--textures', type=Path, help='Directory containing material PNG textures')
     parser.add_argument('--client-jar', nargs='?', const='download', help='Download the client automatically, or supply an existing JAR path')
     parser.add_argument('--minecraft-version', default='1.21.10', help='Minecraft client version to download (default: 1.21.10)')
     args = parser.parse_args()
+    if args.action == 'check' and args.target is not None:
+        parser.error('check takes only a source .bbmodel')
+    if args.action == 'check' and (args.client_jar is not None or args.textures is not None):
+        parser.error('check does not use texture assets')
+    if args.action != 'check' and args.target is None:
+        parser.error(f'{args.action} requires a target path')
     try:
-        if args.action == 'export':
+        if args.action == 'check':
+            _, parts = _read_blockbench(args.source)
+            unit = 'part' if len(parts) == 1 else 'parts'
+            print(f'Blockbench check passed for {len(parts)} exported {unit}.')
+        elif args.action == 'export':
             client = download_client(args.minecraft_version) if args.client_jar == "download" else args.client_jar
             export_model(args.source, args.target, args.textures, client)
         else:
             import_model(args.source, args.target)
-    except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
+    except (ValueError, KeyError, TypeError, OverflowError, OSError, yaml.YAMLError) as error:
         parser.exit(1, f'Conversion failed: {error}\n')
