@@ -198,6 +198,8 @@ Run `./gradlew clean build` to compile the plugin, build its JAR, and run the Ja
 
 To test the Blockbench converter separately, install `scripts/requirements.txt` and run `python3 -B -m unittest discover -s scripts -p 'test_blockbench_model.py'`.
 
+Run `./gradlew pluginTest` to load the built JAR in MockBukkit and check startup, commands, travel, retrieval, flight grants, and saved data. Both `check` and `build` include this suite. Its report is in `build/reports/tests/pluginTest/index.html`.
+
 Live Paper/Floodgate/client gameplay has not been exercised in this workspace. Check crafting, discovery, XP/scroll settings, privacy, protection-plugin interaction, command travel settings, cross-world travel, flight entry/exit, server restarts, and chunk reloads in a test world before deployment.
 
 Behavior references: [Waystones](https://mods.twelveiterations.com/minecraft/waystones/), [Minecraft dialogs](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-6), and the official [Floodgate](https://github.com/GeyserMC/Floodgate) / [Cumulus](https://github.com/GeyserMC/Cumulus) APIs.
