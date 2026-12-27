@@ -9,6 +9,7 @@ import net.kyori.adventure.text.object.ObjectContents;
 import java.util.*;
 
 final class Dialogs {
+    private static final int DISCOVERIES_PER_PAGE = 16;
     private final Lumistones plugin;
     Dialogs(Lumistones plugin) { this.plugin = plugin; }
     static DialogBase base(String title, String message) {
@@ -25,6 +26,7 @@ final class Dialogs {
     static String description(String command) {
         if (command.contains(" filter:")) return "Browse available Lumistones by category or owner.";
         if (command.contains(" sort:")) return "Change destination sorting while keeping the current filter.";
+        if (command.contains(" discovery-page ")) return "Browse players who discovered this Lumistone.";
         if (command.contains(" forget-player")) return "Remove this player’s discovery of this Lumistone. They can activate it again by visiting; global stones remain available to everyone.";
         if (command.contains("reset")) return "Reset this Lumistone to defaults and clear its discoveries. Confirmation is required.";
         if (command.contains(" discovered-by")) return "Save the name and see who has discovered this waystone.";
@@ -266,7 +268,7 @@ final class Dialogs {
                         button("Global" + (selected.equals("Global") ? " (selected)" : globalEnabled ? " · " + globalCost : " (disabled)"), prefix + "set-global", false, Icon.SHARED)),
                 1, button("Back", prefix + "back", false, Icon.CLOSE));
     }
-    void discoveredBy(Player player, Stone stone, String token) {
+    void discoveredBy(Player player, Stone stone, String token, int page) {
         Map<UUID, String> names = new HashMap<>();
         plugin.discoveries.forEach((id, stones) -> {
             if (stones.contains(stone.id())) {
@@ -274,19 +276,32 @@ final class Dialogs {
                 names.put(id, name == null || name.isBlank() ? id.toString() : name);
             }
         });
-        plugin.showDialog(player, discoveryDetails(stone, token, names));
+        plugin.showDialog(player, discoveryDetails(stone, token, names, page));
     }
     static MultiActionDialog discoveryDetails(Stone stone, String token, Map<UUID, String> names) {
+        return discoveryDetails(stone, token, names, 1);
+    }
+    static MultiActionDialog discoveryDetails(Stone stone, String token, Map<UUID, String> names, int requestedPage) {
+        int pages = 1 + Math.max(0, names.size() - 1) / DISCOVERIES_PER_PAGE;
+        int page = Math.clamp(requestedPage, 1, pages);
         var players = names.entrySet().stream()
                 .sorted(Map.Entry.<UUID, String>comparingByValue(String.CASE_INSENSITIVE_ORDER)
-                        .thenComparing(Map.Entry.comparingByKey())).toList();
-        String message = names.isEmpty() ? "No players have discovered this Lumistone yet."
-                : "Discovered by (" + names.size() + "):\n" + String.join("\n", players.stream().map(Map.Entry::getValue).toList())
-                        + "\nRemove a discovery below. Players can discover this stone again by visiting and activating it. Global stones remain available to everyone.";
+                        .thenComparing(Map.Entry.comparingByKey()))
+                .skip((long)(page - 1) * DISCOVERIES_PER_PAGE).limit(DISCOVERIES_PER_PAGE).toList();
+        String message;
+        if (names.isEmpty()) message = "No players have discovered this Lumistone yet.";
+        else {
+            message = pages == 1 ? "Discovered by (" + names.size() + "):\n" + String.join("\n", players.stream().map(Map.Entry::getValue).toList())
+                    : names.size() + " players · Page " + page + " of " + pages;
+            message += "\nRemove a discovery below. Players can discover this stone again by visiting and activating it. Global stones remain available to everyone.";
+        }
+        String prefix = "/lumistones edit " + token + " ";
         List<ActionButton> actions = new ArrayList<>();
-        actions.add(button("Back", "/lumistones edit " + token + " back", false, Icon.CLOSE));
+        actions.add(button("Back", prefix + "back", false, Icon.CLOSE));
+        if (page > 1) actions.add(button("Previous page", prefix + "discovery-page " + (page - 1), false, Icon.BOOK));
         for (var entry : players) actions.add(button("Remove · " + entry.getValue(),
-                "/lumistones edit " + token + " forget-player " + entry.getKey(), false, Icon.RETRIEVE));
+                prefix + "forget-player " + entry.getKey() + (page == 1 ? "" : " " + page), false, Icon.RETRIEVE));
+        if (page < pages) actions.add(button("Next page", prefix + "discovery-page " + (page + 1), false, Icon.BOOK));
         return menu(base("Discovered by · " + stone.name(), message), actions);
     }
     static MultiActionDialog resetConfirmation(Stone stone, String token) {

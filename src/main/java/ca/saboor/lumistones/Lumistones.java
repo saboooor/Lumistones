@@ -563,7 +563,15 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                     dialogs.manage(player, updated); return true;
                 }
                 if (args[2].equals("icon")) { dialogs.icons(player, stone); return true; }
-                if (args[2].equals("forget-player") && args.length == 4) {
+                if (args[2].equals("discovery-page") && args.length == 4) {
+                    int page = discoveryPage(args[3]);
+                    if (page < 1) tell(player, "Invalid discovery page.");
+                    else dialogs.discoveredBy(player, stone, session.token().toString(), page);
+                    return true;
+                }
+                if (args[2].equals("forget-player") && (args.length == 4 || args.length == 5)) {
+                    int page = args.length == 5 ? discoveryPage(args[4]) : 1;
+                    if (page < 1) { tell(player, "Invalid discovery page."); return true; }
                     try {
                         UUID target = UUID.fromString(args[3]);
                         Set<UUID> known = discoveries.get(target);
@@ -573,11 +581,11 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                             if (affected != null) model.refresh(affected, stone);
                             tell(player, "Player removed from this Lumistone’s discoveries.");
                         }
-                        dialogs.discoveredBy(player, stone, session.token().toString());
+                        dialogs.discoveredBy(player, stone, session.token().toString(), page);
                     } catch (IllegalArgumentException exception) { tell(player, "Invalid player ID."); }
                     return true;
                 }
-                if (args[2].equals("discovered-by")) { dialogs.discoveredBy(player, stone, session.token().toString()); return true; }
+                if (args[2].equals("discovered-by")) { dialogs.discoveredBy(player, stone, session.token().toString(), 1); return true; }
                 if (args[2].equals("back")) { dialogs.manage(player, stone); return true; }
                 if (args[2].equals("custom-icon")) {
                     showDialog(player, Dialogs.customIconMenu(stone, session.token().toString(), null, null)); return true;
@@ -671,6 +679,10 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             else pickup(player, stone);
         } else tell(player, "/lumistones list | tp <id> | rename <name> | private <id> <true|false> | remove <id> | flightzone | reload");
         return true;
+    }
+    private static int discoveryPage(String input) {
+        try { return Integer.parseInt(input); }
+        catch (NumberFormatException ignored) { return 0; }
     }
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 0) return List.of();
