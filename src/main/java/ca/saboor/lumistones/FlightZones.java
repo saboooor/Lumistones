@@ -75,7 +75,7 @@ final class FlightZones implements Listener {
     private BukkitTask task;
     private volatile boolean grantsDirty;
     private boolean loaded;
-    private final Set<UUID> removing = new java.util.HashSet<>();
+    private final Map<String, BlockBreakEvent> removing = new java.util.HashMap<>();
 
     FlightZones(Lumistones plugin) {
         this.plugin = plugin;
@@ -170,13 +170,16 @@ final class FlightZones implements Listener {
         if (zone == null) {
             return;
         }
-        if (removing.contains(event.getPlayer().getUniqueId())) return;
+        BlockBreakEvent checking = removing.get(zone.id);
+        if (checking == event) return;
         event.setCancelled(true);
+        if (checking != null) return;
         Player player = event.getPlayer();
         if (!plugin.permission(player, PERMISSION_ADMIN)) {
             player.sendMessage(plugin.error("You do not have permission to break flight zones.")); return;
         }
-        Bukkit.getScheduler().runTask(plugin, () -> pickup(player, zone));
+        Material marker = event.getBlock().getType();
+        Bukkit.getScheduler().runTask(plugin, () -> pickup(player, zone, marker));
     }
 
     @EventHandler
@@ -365,18 +368,23 @@ final class FlightZones implements Listener {
         save();
     }
 
-    private void pickup(Player player, FlightZone zone) {
-        if (!plugin.permission(player, PERMISSION_ADMIN) || !zones.containsKey(zone.id)) return;
+    private void pickup(Player player, FlightZone zone, Material expected) {
+        if (!player.isOnline() || !plugin.permission(player, PERMISSION_ADMIN) || zones.get(zone.id) != zone) return;
         World world = Bukkit.getWorld(zone.block.worldId());
         if (world == null) {
             player.sendMessage(plugin.error("That flight zone's world is not loaded."));
             return;
         }
         Block block = world.getBlockAt(zone.block.x(), zone.block.y(), zone.block.z());
+        Material marker = block.getType();
+        if (expected != null && expected != marker) return;
+        // Only our own protection check may bypass onBreak. Listeners can issue nested commands.
         BlockBreakEvent event = new BlockBreakEvent(block, player);
-        removing.add(player.getUniqueId());
-        try { Bukkit.getPluginManager().callEvent(event); } finally { removing.remove(player.getUniqueId()); }
+        if (removing.putIfAbsent(zone.id, event) != null) return;
+        try { Bukkit.getPluginManager().callEvent(event); } finally { removing.remove(zone.id); }
         if (event.isCancelled()) { player.sendMessage(plugin.error("You cannot remove a flight zone here.")); return; }
+        if (!player.isOnline() || !plugin.permission(player, PERMISSION_ADMIN)
+                || zones.get(zone.id) != zone || block.getType() != marker) return;
         removeZone(zone);
         block.setType(Material.AIR, false);
 
@@ -494,7 +502,7 @@ final class FlightZones implements Listener {
             player.sendMessage(plugin.error("You do not have permission to remove flight zones."));
             return;
         }
-        pickup(player, zone);
+        pickup(player, zone, null);
     }
 
     int maxWidthValue() {
@@ -590,7 +598,7 @@ final class FlightZones implements Listener {
         FlightZone zone = findZone(sender, args);
         if (zone == null) return;
         if (sender instanceof Player player) {
-            pickup(player, zone);
+            pickup(player, zone, null);
             return;
         }
         World world = Bukkit.getWorld(zone.block.worldId());
