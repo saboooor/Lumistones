@@ -37,9 +37,15 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     record BlockKey(UUID worldId, int x, int y, int z) {
         static BlockKey from(Block block) { return new BlockKey(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ()); }
     }
-    record Session(UUID token, UUID source, boolean scroll, boolean remote, long expires, boolean resetConfirmation) {
-        Session(UUID token, UUID source, boolean scroll, boolean remote, long expires) {
-            this(token, source, scroll, remote, expires, false);
+    enum Menu { TRAVEL, MANAGEMENT, RESET }
+    record Session(UUID token, UUID source, boolean scroll, long expires, Menu menu) {
+        boolean remote() { return source == null && !scroll; }
+        boolean allows(String command, String action) {
+            return switch (menu) {
+                case TRAVEL -> command.equals("choose");
+                case MANAGEMENT -> command.equals("edit") && !action.equals("confirm-reset");
+                case RESET -> command.equals("edit") && (action.equals("confirm-reset") || action.equals("back"));
+            };
         }
     }
 
@@ -303,7 +309,12 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     boolean owner(Player player, Stone stone) { return stone.owner().equals(player.getUniqueId()) || permission(player, "lumistones.admin"); }
     boolean near(Player player, Stone stone) { return stone.location().getWorld() == player.getWorld() && player.getLocation().distanceSquared(stone.location().add(.5, .5, .5)) <= 36; }
     Session session(Player player, Stone source, boolean scroll) {
-        Session session = new Session(UUID.randomUUID(), source == null ? null : source.id(), scroll, source == null && !scroll, System.currentTimeMillis() + 120_000); sessions.put(player.getUniqueId(), session); return session;
+        return session(player, source, scroll, Menu.TRAVEL);
+    }
+    Session session(Player player, Stone source, boolean scroll, Menu menu) {
+        Session session = new Session(UUID.randomUUID(), source == null ? null : source.id(), scroll, System.currentTimeMillis() + 120_000, menu);
+        sessions.put(player.getUniqueId(), session);
+        return session;
     }
     Cost travelCost(Player player, Stone target, boolean scroll) {
         if (!getConfig().getBoolean("xp.enabled", true) || scroll && !(getConfig().contains("scroll.uses-cost", true) ? getConfig().getBoolean("scroll.uses-cost") : getConfig().getBoolean("scroll.uses-xp")) || player.getGameMode() == GameMode.CREATIVE) return Cost.FREE;
@@ -434,6 +445,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (args.length == 1 && args[0].equals("close")) { sessions.remove(player.getUniqueId()); return true; }
         if (args.length >= 3 && (args[0].equals("choose") || args[0].equals("edit"))) {
             Session session = validSession(player, args[1]); if (session == null) { tell(player, "This dialog has expired. Open the waystone again."); return true; }
+            if (!session.allows(args[0], args[2])) return true;
             if (args[0].equals("choose")) {
                 if (args[2].startsWith("filter:") || args[2].startsWith("sort:")) {
                     if (!permission(player, "lumistones.use") || !validSource(player, session)) return true;
@@ -448,14 +460,11 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             } else {
                 Stone stone = stones.get(session.source()); if (stone == null || !owner(player, stone) || !near(player, stone)) return true;
                 if (args[2].equals("reset")) {
-                    Session confirmation = new Session(UUID.randomUUID(), stone.id(), false, false,
-                            System.currentTimeMillis() + 120_000, true);
-                    sessions.put(player.getUniqueId(), confirmation);
+                    Session confirmation = session(player, stone, false, Menu.RESET);
                     showDialog(player, Dialogs.resetConfirmation(stone, confirmation.token().toString()));
                     return true;
                 }
                 if (args[2].equals("confirm-reset")) {
-                    if (!session.resetConfirmation()) return true;
                     sessions.remove(player.getUniqueId());
                     Stone updated = stone.reset(getConfig().getBoolean("waystones.private-by-default", false));
                     model.remove(stone);
