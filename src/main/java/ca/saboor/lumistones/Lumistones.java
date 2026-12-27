@@ -490,7 +490,10 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             target.getInventory().addItem(gift).values().forEach(extra -> target.getWorld().dropItemNaturally(target.getLocation(), extra)); return true;
         }
         if (args.length > 0 && Set.of("flightzone", "fz").contains(args[0].toLowerCase(Locale.ROOT))) { flightZones.handleCommand(sender, args); return true; }
-        if (args.length > 0 && args[0].equalsIgnoreCase("list")) { list(sender); return true; }
+        if (args.length > 0 && args[0].equalsIgnoreCase("list")) {
+            list(sender, String.join(" ", Arrays.copyOfRange(args, 1, args.length)).strip());
+            return true;
+        }
         if (!(sender instanceof Player player)) { sender.sendMessage("/lumistones give <player> [waystone|scroll] | reload"); return true; }
         if (args.length == 1 && args[0].equals("close")) { sessions.remove(player.getUniqueId()); return true; }
         if (args.length >= 3 && (args[0].equals("choose") || args[0].equals("edit"))) {
@@ -718,17 +721,27 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (!command.startsWith(prefix)) return;
         onCommand(player, getCommand("lumistones"), "lumistones", command.substring(prefix.length()).split(" +"));
     }
-    private void list(CommandSender sender) {
+    private void list(CommandSender sender, String input) {
         if (!permission(sender, "lumistones.use")) return;
-        for (Stone stone : stones.values().stream().sorted(Comparator.comparing(Stone::name)).toList())
-            if (!(sender instanceof Player player) || known(player, stone)) sender.sendMessage(info(stone.id() + " - " + stone.name() + " (" + (stone.privateAccess() ? "private" : stone.publicAccess() ? "global" : "local") + ")"));
+        String query = input.toLowerCase(Locale.ROOT);
+        List<Stone> matches = stones.values().stream()
+                .filter(stone -> query.isEmpty() || matchesQuery(stone, query))
+                .filter(stone -> !(sender instanceof Player player) || known(player, stone))
+                .sorted(Comparator.comparing(Stone::name).thenComparing(Stone::id)).toList();
+        if (matches.isEmpty()) sender.sendMessage(info(query.isEmpty() ? "No waystones available." : "No matching waystones available."));
+        for (Stone stone : matches)
+            sender.sendMessage(info(stone.id() + " - " + stone.name() + " (" + (stone.privateAccess() ? "private" : stone.publicAccess() ? "global" : "local") + ")"));
+    }
+    private static boolean matchesQuery(Stone stone, String query) {
+        return stone.id().toString().startsWith(query) || stone.name().toLowerCase(Locale.ROOT).contains(query);
     }
     Stone findStone(String input) {
         if (input.isBlank()) return null;
         List<Stone> matches = stones.values().stream().filter(stone -> stone.id().toString().equalsIgnoreCase(input) || stone.name().equalsIgnoreCase(input)).toList();
         if (matches.size() > 1) return null;
         if (matches.size() == 1) return matches.getFirst();
-        matches = stones.values().stream().filter(stone -> stone.id().toString().startsWith(input.toLowerCase(Locale.ROOT)) || stone.name().toLowerCase(Locale.ROOT).contains(input.toLowerCase(Locale.ROOT))).toList();
+        String query = input.toLowerCase(Locale.ROOT);
+        matches = stones.values().stream().filter(stone -> matchesQuery(stone, query)).toList();
         return matches.size() == 1 ? matches.getFirst() : null;
     }
     void rename(Player player, Stone stone, String value) {
