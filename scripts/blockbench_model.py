@@ -3,6 +3,7 @@
 Requires PyYAML: python3 -m pip install -r scripts/requirements.txt
 """
 import argparse
+from contextlib import contextmanager, ExitStack
 import base64
 import json
 import hashlib
@@ -90,21 +91,37 @@ def transform(r, point):
     return [sum(r[i][j] * point[j] for j in range(3)) for i in range(3)]
 
 
+@contextmanager
+def _texture_loader(textures_dir, client_jar):
+    root = Path(textures_dir) if textures_dir else None
+    archive = None
+    with ExitStack() as files:
+        def load(material, kind):
+            nonlocal archive
+            filename = material.lower() + '.png'
+            if root:
+                for candidate in [root / filename, root / kind / filename, root / 'assets/minecraft/textures' / kind / filename]:
+                    if candidate.is_file():
+                        return 'data:image/png;base64,' + base64.b64encode(candidate.read_bytes()).decode()
+            if client_jar:
+                if archive is None:
+                    archive = files.enter_context(zipfile.ZipFile(client_jar))
+                for category in [kind, 'block' if kind == 'item' else 'item']:
+                    try:
+                        data = archive.read(f'assets/minecraft/textures/{category}/{filename}')
+                        return 'data:image/png;base64,' + base64.b64encode(data).decode()
+                    except KeyError:
+                        pass
+            return _preview(material)
+        yield load
+
+
 def texture(material, textures_dir=None, client_jar=None, kind='block'):
-    filename = material.lower() + '.png'
-    if textures_dir:
-        root = Path(textures_dir)
-        for candidate in [root / filename, root / kind / filename, root / 'assets/minecraft/textures' / kind / filename]:
-            if candidate.is_file():
-                return 'data:image/png;base64,' + base64.b64encode(candidate.read_bytes()).decode()
-    if client_jar:
-        with zipfile.ZipFile(client_jar) as archive:
-            for category in [kind, 'block' if kind == 'item' else 'item']:
-                try:
-                    data = archive.read(f'assets/minecraft/textures/{category}/{filename}')
-                    return 'data:image/png;base64,' + base64.b64encode(data).decode()
-                except KeyError:
-                    pass
+    with _texture_loader(textures_dir, client_jar) as load:
+        return load(material, kind)
+
+
+def _preview(material):
     print(f'No texture found for {material}; using a color preview.')
 
     colors = {'POLISHED_DEEPSLATE': (72, 72, 78), 'CHISELED_STONE_BRICKS': (125, 125, 125), 'AMETHYST_BLOCK': (150, 100, 200), 'SEA_LANTERN': (180, 230, 220)}
@@ -119,11 +136,16 @@ def texture(material, textures_dir=None, client_jar=None, kind='block'):
 def export_model(source, target, textures_dir=None, client_jar=None):
     data = yaml.safe_load(Path(source).read_text())
     elements, textures, palette = [], [], {}
+    with _texture_loader(textures_dir, client_jar) as load:
+        for part in data['parts'].values():
+            key = part['material'], part.get('type', 'block')
+            if key in palette:
+                continue
+            palette[key] = len(textures)
+            textures.append({'name': key[0], 'uuid': str(uuid.uuid4()), 'id': str(len(textures)),
+                             'source': load(*key), 'width': 16, 'height': 16})
     for name, part in data['parts'].items():
         material, kind = part['material'], part.get('type', 'block')
-        if material not in palette:
-            palette[material] = len(textures)
-            textures.append({'name': material, 'uuid': str(uuid.uuid4()), 'id': str(len(textures)), 'source': texture(material, textures_dir, client_jar, kind), 'width': 16, 'height': 16})
         position = [v * 16 for v in part.get('translation', [0, 0, 0])]
         size = [v * 16 for v in part.get('scale', [1, 1, 1])]
         start = [position[i] - size[i] / 2 for i in range(3)] if kind == 'item' else position
@@ -131,7 +153,7 @@ def export_model(source, target, textures_dir=None, client_jar=None):
         elements.append({'name': f'{name}' + (' {body_block}' if part.get('material-placeholder') == 'body_block' else '') + f' [{tag}]', 'type': 'cube', 'uuid': str(uuid.uuid4()), 'from': start,
                          'to': [start[i] + size[i] for i in range(3)], 'origin': position,
                          'rotation': angles(matrix(part.get('rotation', [0, 0, 0])), True), 'box_uv': False,
-                         'faces': {face: {'uv': [0, 0, 16, 16], 'texture': palette[material]} for face in ['north', 'east', 'south', 'west', 'up', 'down']}})
+                         'faces': {face: {'uv': [0, 0, 16, 16], 'texture': palette[material, kind]} for face in ['north', 'east', 'south', 'west', 'up', 'down']}})
     model = {'meta': {'format_version': '4.10', 'model_format': 'generic', 'box_uv': False}, 'name': 'Lumistone',
              'resolution': {'width': 16, 'height': 16}, 'elements': elements, 'outliner': [e['uuid'] for e in elements],
              'textures': textures, 'lumistones_label': data.get('label', {}), 'lumistones_runes': data.get('runes', {})}

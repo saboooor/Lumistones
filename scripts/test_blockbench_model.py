@@ -49,6 +49,51 @@ class ConverterTests(unittest.TestCase):
             (root / 'stone.png').write_bytes(override)
             self.assertEqual(override, base64.b64decode(texture('STONE', textures_dir=root, client_jar=archive).split(',', 1)[1]))
 
+    def test_export_reuses_and_closes_archive_with_distinct_block_and_item_textures(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, target, archive = root / 'model.yml', root / 'model.bbmodel', root / 'client.jar'
+            parts = {'one': {'material': 'STONE'}, 'two': {'material': 'STONE', 'type': 'item'},
+                     'three': {'material': 'DIRT', 'type': 'item'}, 'four': {'material': 'STONE'}}
+            source.write_text(yaml.safe_dump({'parts': parts}, sort_keys=False))
+            with zipfile.ZipFile(archive, 'w') as jar:
+                jar.writestr('assets/minecraft/textures/block/stone.png', b'block')
+                jar.writestr('assets/minecraft/textures/item/stone.png', b'item')
+                jar.writestr('assets/minecraft/textures/block/dirt.png', b'fallback')
+            reader = zipfile.ZipFile(archive)
+            with patch('blockbench_model.zipfile.ZipFile', return_value=reader) as opened:
+                export_model(source, target, client_jar=archive)
+            opened.assert_called_once_with(archive)
+            self.assertIsNone(reader.fp)
+            model = json.loads(target.read_text())
+            self.assertEqual([b'block', b'item', b'fallback'],
+                             [base64.b64decode(t['source'].split(',', 1)[1]) for t in model['textures']])
+            self.assertEqual([0, 1, 2, 0], [e['faces']['north']['texture'] for e in model['elements']])
+
+    def test_export_skips_archive_when_overrides_cover_all_parts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, target = root / 'model.yml', root / 'model.bbmodel'
+            source.write_text(yaml.safe_dump({'parts': {'base': {'material': 'STONE'}}}))
+            (root / 'stone.png').write_bytes(b'override')
+            export_model(source, target, textures_dir=root, client_jar=root / 'missing.jar')
+            data = json.loads(target.read_text())['textures'][0]['source']
+            self.assertEqual(b'override', base64.b64decode(data.split(',', 1)[1]))
+
+    def test_export_closes_archive_if_a_later_part_is_invalid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, target = root / 'model.yml', root / 'model.bbmodel'
+            source.write_text(yaml.safe_dump({'parts': {'base': {'material': 'STONE'}, 'broken': {}}}))
+            archive = root / 'client.jar'
+            with zipfile.ZipFile(archive, 'w') as jar:
+                jar.writestr('assets/minecraft/textures/block/stone.png', b'block')
+            reader = zipfile.ZipFile(archive)
+            with patch('blockbench_model.zipfile.ZipFile', return_value=reader), self.assertRaises(KeyError):
+                export_model(source, target, client_jar=archive)
+            self.assertIsNone(reader.fp)
+            self.assertFalse(target.exists())
+
     def test_bundled_model_round_trip(self):
         source = Path(__file__).resolve().parents[1] / 'src/main/resources/model.yml'
         original = yaml.safe_load(source.read_text())
