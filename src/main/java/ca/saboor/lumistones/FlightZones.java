@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,6 +63,7 @@ final class FlightZones implements Listener {
     private final Lumistones plugin;
     private final Map<String, FlightZone> zones = new ConcurrentHashMap<>();
     private final Map<Lumistones.BlockKey, String> byBlock = new ConcurrentHashMap<>();
+    private final Map<Lumistones.BlockKey, BlockPlaceEvent> placing = new HashMap<>();
     /** Players whose flight this plugin turned on, mapped to the zone they are currently inside. */
     private final Map<UUID, String> granted = new ConcurrentHashMap<>();
     /** Grants that survived a crash or reload and still need to be taken back. */
@@ -94,6 +96,7 @@ final class FlightZones implements Listener {
     }
 
     void disable() {
+        placing.clear();
         if (task != null) {
             task.cancel();
             task = null;
@@ -116,6 +119,17 @@ final class FlightZones implements Listener {
 
     // --- Events -------------------------------------------------------------------------------
 
+    private boolean pendingAt(Lumistones.BlockKey key) {
+        BlockPlaceEvent event = placing.get(key);
+        return event != null && !event.isCancelled() && event.canBuild();
+    }
+
+    private boolean protectedMarker(Block block) {
+        if (byBlock.isEmpty() && placing.isEmpty()) return false;
+        Lumistones.BlockKey key = Lumistones.BlockKey.from(block);
+        return byBlock.containsKey(key) || pendingAt(key);
+    }
+
     @EventHandler(ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
         ItemMeta meta = event.getItemInHand().getItemMeta();
@@ -129,10 +143,18 @@ final class FlightZones implements Listener {
             return;
         }
         Block block = event.getBlockPlaced();
+        Lumistones.BlockKey key = Lumistones.BlockKey.from(block);
+        if (byBlock.containsKey(key) || pendingAt(key)) {
+            event.setCancelled(true);
+            player.sendMessage(plugin.error("A flight zone already uses this block."));
+            return;
+        }
+        placing.put(key, event);
         Material placedMaterial = event.getItemInHand().getType();
         Bukkit.getScheduler().runTask(plugin, () -> {
-            if (event.isCancelled() || block.getType() != placedMaterial) return;
-            FlightZone zone = createZone(block, player);
+            // A cancelled placement can be retried before its callback runs.
+            if (!placing.remove(key, event) || event.isCancelled() || !event.canBuild() || block.getType() != placedMaterial) return;
+            FlightZone zone = createZone(key, player);
             player.sendMessage(plugin.success("Created flight zone " + zone.name + ". Right-click it to edit."));
             if (player.isOnline()) showEditDialog(player, zone);
         });
@@ -140,6 +162,10 @@ final class FlightZones implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onBreak(BlockBreakEvent event) {
+        if (!placing.isEmpty() && pendingAt(Lumistones.BlockKey.from(event.getBlock()))) {
+            event.setCancelled(true);
+            return;
+        }
         FlightZone zone = zoneAtBlock(event.getBlock());
         if (zone == null) {
             return;
@@ -168,45 +194,45 @@ final class FlightZones implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent event) {
-        event.blockList().removeIf(block -> zoneAtBlock(block) != null);
+        event.blockList().removeIf(this::protectedMarker);
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onBlockExplode(BlockExplodeEvent event) {
-        event.blockList().removeIf(block -> zoneAtBlock(block) != null);
+        event.blockList().removeIf(this::protectedMarker);
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onPistonExtend(BlockPistonExtendEvent event) {
-        if (event.getBlocks().stream().anyMatch(block -> zoneAtBlock(block) != null)) {
+        if (event.getBlocks().stream().anyMatch(this::protectedMarker)) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onPistonRetract(BlockPistonRetractEvent event) {
-        if (event.getBlocks().stream().anyMatch(block -> zoneAtBlock(block) != null)) {
+        if (event.getBlocks().stream().anyMatch(this::protectedMarker)) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onBurn(BlockBurnEvent event) {
-        if (zoneAtBlock(event.getBlock()) != null) {
+        if (protectedMarker(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onFade(BlockFadeEvent event) {
-        if (zoneAtBlock(event.getBlock()) != null) {
+        if (protectedMarker(event.getBlock())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onFromTo(BlockFromToEvent event) {
-        if (zoneAtBlock(event.getBlock()) != null || zoneAtBlock(event.getToBlock()) != null) {
+        if (protectedMarker(event.getBlock()) || protectedMarker(event.getToBlock())) {
             event.setCancelled(true);
         }
     }
@@ -315,13 +341,15 @@ final class FlightZones implements Listener {
 
     // --- Zones --------------------------------------------------------------------------------
 
-    private FlightZone createZone(Block block, Player owner) {
+    private FlightZone createZone(Lumistones.BlockKey key, Player owner) {
+        String id;
+        do { id = UUID.randomUUID().toString().substring(0, 8); } while (zones.containsKey(id));
         FlightZone zone = new FlightZone(
-            UUID.randomUUID().toString().substring(0, 8),
+            id,
             "Flight Plot",
             owner.getUniqueId(),
             owner.getName(),
-            Lumistones.BlockKey.from(block),
+            key,
             clampWidth(section().getInt("default-width", 32)),
             clampHeight(section().getInt("default-height", 32))
         );
