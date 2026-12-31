@@ -19,6 +19,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import java.io.File;
 import java.util.*;
+import java.util.function.Consumer;
 
 public final class Lumistones extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
     final StoneIndex index = new StoneIndex();
@@ -39,17 +40,24 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     private final Set<UUID> retrieving = new HashSet<>();
     private final Map<UUID, Stone> placing = new HashMap<>();
     private static final class PendingTravel {
-        final UUID token;
+        final Session session;
+        final Stone target;
+        final Location start;
+        final Cost quoted;
         final BukkitTask task;
         final World destinationWorld;
         boolean completing;
 
-        PendingTravel(UUID token, BukkitTask task, World destinationWorld) {
-            this.token = token;
+        PendingTravel(Session session, Stone target, Location start, Cost quoted, BukkitTask task, World destinationWorld) {
+            this.session = session;
+            this.target = target;
+            this.start = start;
+            this.quoted = quoted;
             this.task = task;
             this.destinationWorld = destinationWorld;
         }
     }
+    private record TravelOffer(Stone stone, Cost cost) {}
     record BlockKey(UUID worldId, int x, int y, int z) {
         static BlockKey from(Block block) { return new BlockKey(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ()); }
     }
@@ -431,48 +439,73 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         long warmup = Math.clamp(getConfig().getLong("teleport.warmup-seconds"), 0, 60);
         BukkitTask task = Bukkit.getScheduler().runTaskLater(this, () -> {
             PendingTravel trip = pending.get(player.getUniqueId());
-            if (trip == null || trip.completing || !trip.token.equals(session.token())) return;
+            if (trip == null || trip.completing || trip.session != session) return;
             try {
-                finishTravel(player, session, target, start, quoted, trip);
+                finishTravel(player, trip);
             } finally {
                 pending.remove(player.getUniqueId(), trip);
             }
         }, Math.max(1, warmup * 20));
-        pending.put(player.getUniqueId(), new PendingTravel(session.token(), task, destinationWorld));
+        pending.put(player.getUniqueId(), new PendingTravel(session, target, start, quoted, task, destinationWorld));
         if (warmup > 0) {
             player.sendMessage(TextStyles.component(info("Travelling to " + target.name() + "… Stay still. "))
                     .append(Component.text("[/ls cancel]", NamedTextColor.YELLOW)
                             .clickEvent(ClickEvent.runCommand("/lumistones cancel " + session.token()))));
         }
     }
-    private void finishTravel(Player player, Session session, Stone target, Location start, Cost quoted, PendingTravel trip) {
+    private boolean canTravel(Player player, PendingTravel trip, Stone current) {
+        return current != null && player.isOnline() && !player.isDead() && !player.isInsideVehicle() && !player.isGliding()
+                && permission(player, "lumistones.use") && validSource(player, trip.session)
+                && player.getWorld() == trip.start.getWorld() && player.getLocation().distanceSquared(trip.start) <= .04
+                && known(player, current);
+    }
+    private TravelOffer confirmTravel(Player player, PendingTravel trip, Consumer<String> reject) {
+        if (pending.get(player.getUniqueId()) != trip) return null;
         // A retrieved stone keeps its ID when placed at a different destination.
-        Stone current = currentPlacement(target);
-        if (current == null
-                || !player.isOnline() || player.isInsideVehicle() || player.isGliding()
-                || !permission(player, "lumistones.use") || !validSource(player, session)
-                || player.getWorld() != start.getWorld() || player.getLocation().distanceSquared(start) > .04
-                || !known(player, current)) { tell(player, "Teleport cancelled."); return; }
-        if (!getConfig().getBoolean("teleport.cross-world") && !current.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
-        if (Bukkit.getWorld(current.world()) != trip.destinationWorld) { tell(player, "The destination world is unavailable."); return; }
-        if (!worldEnabled(trip.destinationWorld)) { tell(player, "The destination world is disabled."); return; }
-        Cost cost = travelCost(player, current, session.scroll());
-        if (cost.levels() > quoted.levels() || cost.money() > quoted.money()) {
-            tell(player, "The travel cost increased to " + cost.label() + ". Select the destination again to confirm.");
-            return;
+        Stone current = currentPlacement(trip.target);
+        if (!canTravel(player, trip, current)) { reject.accept("Teleport cancelled."); return null; }
+        if (!getConfig().getBoolean("teleport.cross-world") && !current.world().equals(player.getWorld().getUID())) { reject.accept("Cross-world travel is disabled."); return null; }
+        if (Bukkit.getWorld(current.world()) != trip.destinationWorld) { reject.accept("The destination world is unavailable."); return null; }
+        if (!worldEnabled(trip.destinationWorld)) { reject.accept("The destination world is disabled."); return null; }
+        Cost cost = travelCost(player, current, trip.session.scroll());
+        if (cost.levels() > trip.quoted.levels() || cost.money() > trip.quoted.money()) {
+            reject.accept("The travel cost increased to " + cost.label() + ". Select the destination again to confirm.");
+            return null;
         }
-        if (!EconomyPayment.affordable(player, cost)) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
-        Location destination = safeLanding(current, player, trip.destinationWorld);
-        if (destination == null) { tell(player, "The destination has no safe landing space."); return; }
-        // Chunk loads and economy checks can run listeners that cancel or replace the trip.
+        return new TravelOffer(current, cost);
+    }
+    private void finishTravel(Player player, PendingTravel trip) {
+        Consumer<String> reject = reason -> tell(player, reason);
+        TravelOffer selected = confirmTravel(player, trip, reject);
+        if (selected == null) return;
+        if (!EconomyPayment.affordable(player, selected.cost())) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
         if (pending.get(player.getUniqueId()) != trip) return;
-        // Keep the slot occupied while Bukkit dispatches the teleport and payment callbacks.
+        if (Bukkit.getWorld(selected.stone().world()) != trip.destinationWorld) { tell(player, "The destination world is unavailable."); return; }
+        Location destination = safeLanding(selected.stone(), player, trip.destinationWorld);
+        if (pending.get(player.getUniqueId()) != trip) return;
+        if (destination == null) { tell(player, "The destination has no safe landing space."); return; }
+
+        // Loading even a neighbouring chunk can change the stone, its price or the held scroll.
+        TravelOffer offer = confirmTravel(player, trip, reject);
+        if (offer == null) return;
+        if (!intactAnchor(offer.stone(), trip.destinationWorld)) { tell(player, "Teleport cancelled."); return; }
+        ItemStack paymentScroll = trip.session.scroll() ? player.getInventory().getItemInMainHand() : null;
+        if (TravelPayment.complete(player, destination, offer.cost(), paymentScroll,
+                () -> beginTeleport(player, trip, offer, destination), () -> startCooldown(player.getUniqueId()))) {
+            Stone current = offer.stone();
+            effects.arrived(player, trip.start, current.name());
+            if (Bukkit.getWorld(current.world()) == trip.destinationWorld) playTeleportSound(current.location().add(.5, .5, .5));
+            tell(player, "Arrived at " + current.name() + ".");
+        } else if (pending.get(player.getUniqueId()) == trip) tell(player, "Teleport was cancelled.");
+    }
+    private boolean beginTeleport(Player player, PendingTravel trip, TravelOffer offer, Location destination) {
+        // A Vault callback can interrupt travel. Refund before reporting a failed payment.
+        if (offer.cost().money() > 0 && (!offer.equals(confirmTravel(player, trip, ignored -> {}))
+                || player.getLevel() < offer.cost().levels() || !intactAnchor(offer.stone(), trip.destinationWorld)
+                || !safeSpace(destination))) return false;
+        // Only our own teleport and its arrival callbacks are exempt from interruption.
         trip.completing = true;
-        ItemStack paymentScroll = session.scroll() ? player.getInventory().getItemInMainHand() : null;
-        if (TravelPayment.complete(player, destination, cost, paymentScroll, () -> startCooldown(player.getUniqueId()))) {
-            effects.arrived(player, start, current.name());
-            playTeleportSound(current.location().add(.5, .5, .5)); tell(player, "Arrived at " + current.name() + ".");
-        } else tell(player, "Teleport was cancelled.");
+        return true;
     }
     private void startCooldown(UUID player) {
         long now = System.currentTimeMillis();
@@ -491,13 +524,16 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
             for (int dy : new int[]{0, 1, -1, 2, -2}) {
                 Location location = new Location(world, stone.x() + (dx + .5), stone.y() + dy, stone.z() + (dz + .5));
-                if (outsideLandingBounds(location)) continue;
-                Block feet = location.getBlock(), head = feet.getRelative(0, 1, 0), floor = feet.getRelative(0, -1, 0);
-                if (!feet.isEmpty() || !head.isEmpty() || !supportsLanding(floor) || reserved(feet) || reserved(head)) continue;
+                if (!safeSpace(location)) continue;
                 location.setYaw(player.getLocation().getYaw()); location.setPitch(player.getLocation().getPitch()); return location;
             }
         }
         return null;
+    }
+    private boolean safeSpace(Location location) {
+        if (outsideLandingBounds(location)) return false;
+        Block feet = location.getBlock(), head = feet.getRelative(0, 1, 0), floor = feet.getRelative(0, -1, 0);
+        return feet.isEmpty() && head.isEmpty() && supportsLanding(floor) && !reserved(feet) && !reserved(head);
     }
     private boolean supportsLanding(Block floor) {
         Material material = floor.getType();
@@ -624,7 +660,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             PendingTravel trip = pending.get(player.getUniqueId());
             if (trip == null) tell(player, "No teleport is in progress.");
             else if (trip.completing) tell(player, "The teleport is already completing.");
-            else if (args.length == 1 || args.length == 2 && trip.token.toString().equals(args[1])) cancel(player);
+            else if (args.length == 1 || args.length == 2 && trip.session.token().toString().equals(args[1])) cancel(player);
             else tell(player, "That teleport is no longer in progress.");
             return true;
         }

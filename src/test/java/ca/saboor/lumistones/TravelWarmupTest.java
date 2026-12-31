@@ -4,6 +4,7 @@ import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.scheduler.BukkitScheduler;
 import org.bukkit.scheduler.BukkitTask;
 import org.junit.jupiter.api.*;
@@ -25,6 +26,7 @@ class TravelWarmupTest {
         config.set("teleport.command-travel", true);
         config.set("teleport.warmup-seconds", 2);
         config.set("teleport.cross-world", true);
+        config.set("teleport-sound", "NONE");
         config.set("enabled-worlds.world.name", "Overworld");
         doReturn(config).when(plugin).getConfig();
         when(world.getName()).thenReturn("world");
@@ -38,8 +40,10 @@ class TravelWarmupTest {
         when(player.getLocation()).thenReturn(new Location(world, 0, 64, 0));
         when(player.hasPermission("lumistones.use")).thenReturn(true);
         when(player.getLevel()).thenReturn(10);
-        var stones = new LinkedHashMap<>(Map.of(target.id(), target));
-        for (var entry : Map.of("stones", stones, "discoveries", Map.of(player.getUniqueId(), new HashSet<>(Set.of(target.id()))),
+        var index = new StoneIndex();
+        index.byId.put(target.id(), target);
+        for (var entry : Map.of("index", index, "stones", index.byId, "placing", new HashMap<>(), "effects", mock(WaystoneEffects.class),
+                "discoveries", Map.of(player.getUniqueId(), new HashSet<>(Set.of(target.id()))),
                 "sessions", new HashMap<>(), "pending", new HashMap<>(), "cooldowns", new HashMap<>()).entrySet()) {
             var field = Lumistones.class.getDeclaredField(entry.getKey());
             field.setAccessible(true);
@@ -58,6 +62,115 @@ class TravelWarmupTest {
         var task = ArgumentCaptor.forClass(Runnable.class);
         verify(scheduler).runTaskLater(eq(plugin), task.capture(), eq(40L));
         return task.getValue();
+    }
+
+    private Chunk prepareLanding() {
+        var anchor = mock(Block.class);
+        when(anchor.getType()).thenReturn(Material.POLISHED_TUFF_WALL);
+        when(world.getBlockAt(48, 64, 16)).thenReturn(anchor);
+        when(world.getBlockAt(48, 65, 16)).thenReturn(anchor);
+        var border = mock(WorldBorder.class);
+        when(world.getWorldBorder()).thenReturn(border);
+        when(border.isInside(any())).thenReturn(true);
+        Block feet = mock(Block.class), head = mock(Block.class), floor = mock(Block.class);
+        when(world.getBlockAt(any(Location.class))).thenReturn(feet);
+        when(feet.getRelative(0, 1, 0)).thenReturn(head);
+        when(feet.getRelative(0, -1, 0)).thenReturn(floor);
+        for (Block block : List.of(feet, head)) {
+            when(block.getWorld()).thenReturn(world);
+            when(block.isEmpty()).thenReturn(true);
+        }
+        Material solid = mock(Material.class);
+        when(solid.isSolid()).thenReturn(true);
+        when(solid.isOccluding()).thenReturn(true);
+        when(floor.getType()).thenReturn(solid);
+        return world.getChunkAt(3, 1);
+    }
+
+    @Test void privacyChangeInChunkLoadListenerPreventsTeleport() {
+        Chunk chunk = prepareLanding();
+        when(chunk.load()).thenAnswer(call -> {
+            plugin.stones.put(target.id(), target.visibility(true));
+            return true;
+        });
+        startTravel().run();
+        verify(chunk).load();
+        verify(player, never()).teleport(any(Location.class), any(PlayerTeleportEvent.TeleportCause.class));
+        verify(player, never()).giveExpLevels(anyInt());
+    }
+
+    @Test void priceIncreaseInChunkLoadListenerRequiresANewSelection() {
+        Chunk chunk = prepareLanding();
+        when(chunk.load()).thenAnswer(call -> {
+            plugin.getConfig().set("xp.minimum-cost.levels", 3);
+            return true;
+        });
+        startTravel().run();
+        verify(player, never()).teleport(any(Location.class), any(PlayerTeleportEvent.TeleportCause.class));
+        verify(player).sendMessage(contains("cost increased"));
+    }
+
+    @Test void cheaperTravelAfterLoadingChargesTheLowerPriceAndStartsCooldown() {
+        plugin.getConfig().set("teleport.cooldown-seconds", 60);
+        plugin.getConfig().set("xp.minimum-cost.levels", 3);
+        Chunk chunk = prepareLanding();
+        when(chunk.load()).thenAnswer(call -> {
+            plugin.getConfig().set("xp.minimum-cost.levels", 1);
+            return true;
+        });
+        when(player.teleport(any(Location.class), eq(PlayerTeleportEvent.TeleportCause.PLUGIN))).thenReturn(true);
+        startTravel().run();
+        verify(player).giveExpLevels(-1);
+        plugin.onCommand(player, null, "ls", new String[]{"tp", target.id().toString()});
+        verify(player).sendMessage(contains("recharging"));
+    }
+
+    private MockedStatic<EconomyPayment> paidTrip(Cost cost, Runnable duringWithdrawal) {
+        when(prepareLanding().isLoaded()).thenReturn(true);
+        doReturn(cost).when(plugin).travelCost(player, target, false);
+        var economy = mockStatic(EconomyPayment.class);
+        economy.when(() -> EconomyPayment.affordable(player, cost)).thenReturn(true);
+        economy.when(() -> EconomyPayment.transaction("withdrawPlayer", player, cost.money())).thenAnswer(call -> {
+            duringWithdrawal.run();
+            return true;
+        });
+        return economy;
+    }
+
+    @Test void revocationDuringWithdrawalRefundsMoneyAndPreventsTeleport() {
+        var cost = new Cost(2, 12.5);
+        try (var economy = paidTrip(cost, () -> when(player.hasPermission("lumistones.use")).thenReturn(false))) {
+            startTravel().run();
+            economy.verify(() -> EconomyPayment.transaction("withdrawPlayer", player, cost.money()));
+            economy.verify(() -> EconomyPayment.refund(player, new Cost(0, cost.money())));
+            verify(player, never()).teleport(any(Location.class), any(PlayerTeleportEvent.TeleportCause.class));
+            verify(player, never()).giveExpLevels(anyInt());
+            verify(player, times(1)).sendMessage(contains("cancelled"));
+        }
+    }
+
+    @Test void manualInterruptionDuringWithdrawalRefundsOnceAndAllowsAnotherTrip() {
+        var cost = new Cost(2, 12.5);
+        try (var economy = paidTrip(cost, () -> plugin.onCommand(player, null, "ls", new String[]{"cancel"}))) {
+            startTravel().run();
+            economy.verify(() -> EconomyPayment.refund(player, new Cost(0, cost.money())));
+            verify(player, never()).teleport(any(Location.class), any(PlayerTeleportEvent.TeleportCause.class));
+            verify(player).sendMessage(contains("interrupted"));
+            plugin.onCommand(player, null, "ls", new String[]{"tp", target.id().toString()});
+            verify(scheduler, times(2)).runTaskLater(eq(plugin), any(Runnable.class), eq(40L));
+        }
+    }
+
+    @Test void unchangedPaidTripWithdrawsAndTeleportsExactlyOnce() {
+        var cost = new Cost(2, 12.5);
+        try (var economy = paidTrip(cost, () -> {})) {
+            when(player.teleport(any(Location.class), eq(PlayerTeleportEvent.TeleportCause.PLUGIN))).thenReturn(true);
+            startTravel().run();
+            economy.verify(() -> EconomyPayment.transaction("withdrawPlayer", player, cost.money()));
+            economy.verify(() -> EconomyPayment.refund(any(), any()), never());
+            verify(player).teleport(any(Location.class), eq(PlayerTeleportEvent.TeleportCause.PLUGIN));
+            verify(player).giveExpLevels(-2);
+        }
     }
 
     @Test void reusedIdCannotSendPlayerToOldCoordinatesOrANewWorld() {
