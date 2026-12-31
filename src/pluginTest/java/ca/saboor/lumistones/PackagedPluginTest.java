@@ -3,6 +3,7 @@ package ca.saboor.lumistones;
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.persistence.PersistentDataType;
@@ -352,14 +353,80 @@ class PackagedPluginTest {
         assertTrue(read(zones).getStringList("granted-flight").isEmpty());
     }
 
-    private void withBlockedFlightSave(Runnable action) throws Exception {
-        // Block only this save, without depending on filesystem permissions.
-        var blocked = Files.createDirectory(zones.toPath().resolveSibling("flight-zones.yml.tmp"));
+    private void withBlockedSave(File file, Runnable action) throws Exception {
+        // Block writes to one file without depending on filesystem permissions.
+        var blocked = Files.createDirectory(file.toPath().resolveSibling(file.getName() + ".tmp"));
         try {
             action.run();
         } finally {
             Files.delete(blocked);
         }
+    }
+
+    @Test void retryAfterRepeatedFailuresSavesLatestVisitsAndStoneRemoval() throws Exception {
+        String id = readyForTravel();
+        withBlockedSave(stones, () -> {
+            server.addPlayer("Sam");
+            server.getScheduler().performTicks(105);
+            command("remove", id);
+        });
+        String visits = "world-discoveries." + server.getPlayer("Sam").getUniqueId();
+        var old = read(stones);
+        assertTrue(old.contains("stones." + id));
+        assertFalse(old.contains(visits));
+        server.getScheduler().performTicks(120);
+        var saved = read(stones);
+        assertFalse(saved.contains("stones." + id));
+        assertFalse(saved.getStringList("discoveries." + player.getUniqueId()).contains(id));
+        assertEquals(List.of(world.getUID().toString()), saved.getStringList(visits));
+    }
+
+    @Test void shutdownFlushesStoneRemovalBeforeScheduledRetry() throws Exception {
+        String id = readyForTravel();
+        withBlockedSave(stones, () -> command("remove", id));
+        assertTrue(read(stones).contains("stones." + id));
+        server.getPluginManager().disablePlugin(plugin);
+        assertFalse(read(stones).contains("stones." + id));
+        Files.writeString(stones.toPath(), "# offline backup\n");
+        server.getScheduler().performTicks(120);
+        assertEquals("# offline backup\n", Files.readString(stones.toPath()));
+    }
+
+    // MockBukkit doesn't populate structures. Complete a roll on the listener registered by the JAR.
+    private void finishGeneration(UUID id) {
+        var generation = HandlerList.getRegisteredListeners(plugin).stream()
+                .map(listener -> listener.getListener())
+                .filter(listener -> listener.getClass().getSimpleName().equals("NaturalWaystones"))
+                .findFirst().orElseThrow();
+        try {
+            var finish = generation.getClass().getDeclaredMethod("finish", UUID.class);
+            finish.setAccessible(true);
+            finish.invoke(generation, id);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test void lastStructureRollIsRetriedWithoutAnotherChunkPopulation() throws Exception {
+        File history = new File(plugin.getDataFolder(), "natural-generation.yml");
+        enable();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        finishGeneration(first);
+        withBlockedSave(history, () -> finishGeneration(second));
+        assertEquals(List.of(first.toString()), read(history).getStringList("finished"));
+        server.getScheduler().performTicks(120);
+        assertEquals(Set.of(first.toString(), second.toString()), Set.copyOf(read(history).getStringList("finished")));
+    }
+
+    @Test void shutdownFlushesUnsavedGenerationHistory() throws Exception {
+        File history = new File(plugin.getDataFolder(), "natural-generation.yml");
+        enable();
+        UUID id = UUID.randomUUID();
+        withBlockedSave(history, () -> finishGeneration(id));
+        assertFalse(history.exists());
+        server.getPluginManager().disablePlugin(plugin);
+        assertTrue(history.exists());
+        assertEquals(List.of(id.toString()), read(history).getStringList("finished"));
     }
 
     @Test void failedFlightGrantIsSavedAfterStorageRecoversWithoutAnotherPlayerChange() throws Exception {
@@ -369,7 +436,7 @@ class PackagedPluginTest {
         data.save(zones);
         enable();
         assertTrue(player.teleport(new Location(world, .5, 65, .5)));
-        withBlockedFlightSave(() -> server.getScheduler().performTicks(11));
+        withBlockedSave(zones, () -> server.getScheduler().performTicks(11));
         assertTrue(player.getAllowFlight());
         assertEquals(List.of(offline), read(zones).getStringList("granted-flight"));
 
@@ -385,7 +452,7 @@ class PackagedPluginTest {
         data.save(zones);
         player.setAllowFlight(true);
         enable();
-        withBlockedFlightSave(() -> server.getScheduler().performTicks(11));
+        withBlockedSave(zones, () -> server.getScheduler().performTicks(11));
         assertFalse(player.getAllowFlight());
         assertEquals(stale, read(zones).getStringList("granted-flight"));
 
@@ -396,7 +463,7 @@ class PackagedPluginTest {
     @Test void failedMarkerRemovalIsRetriedEvenWithoutFlightGrants() throws Exception {
         flightPlot().save(zones);
         enable();
-        withBlockedFlightSave(() -> assertTrue(server.execute("lumistones", server.getConsoleSender(),
+        withBlockedSave(zones, () -> assertTrue(server.execute("lumistones", server.getConsoleSender(),
                 "fz", "remove", "plot").hasSucceeded()));
         assertTrue(read(zones).isConfigurationSection("zones.plot"));
 
@@ -414,7 +481,7 @@ class PackagedPluginTest {
         var outside = new Location(world, -32, 65, .5);
         assertTrue(player.teleport(inside));
         assertTrue(next.teleport(outside));
-        withBlockedFlightSave(() -> {
+        withBlockedSave(zones, () -> {
             server.getScheduler().performTicks(11);
             assertTrue(player.getAllowFlight());
             command("reload");

@@ -16,6 +16,8 @@ Back up the entire `plugins/Lumistones/` directory with the corresponding worlds
 | `flight-zones.yml` | Flight plots and outstanding flight grants needed for recovery |
 | `natural-generation.yml` | Completed structure attempts, including those for stones players later removed |
 
+If a write fails, Lumistones logs the error and retries that file every 100 ticks using the latest data. Shutdown makes one final attempt to save pending changes. Check the server log and restore write access before stopping the server, since changes still in memory are lost if that final write fails.
+
 For a restore, stop the server, restore the worlds and plugin files from the same backup, then start the server. `/lumistones reload` refreshes settings and models. The plugin reads saved stone, flight, and generation records at startup.
 
 For Bedrock clients, install Floodgate alongside Geyser. Lumistones detects Floodgate players and converts its menus into native Bedrock forms. Java players keep native Minecraft dialogs. Without Floodgate, use the command fallback. Floodgate remains optional; its libraries are not bundled in the plugin JAR.

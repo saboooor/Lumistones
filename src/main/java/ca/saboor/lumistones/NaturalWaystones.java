@@ -16,15 +16,21 @@ final class NaturalWaystones implements Listener {
     private final Lumistones plugin;
     private final NamespacedKey eligible;
     private final File file;
+    private final DataFiles.Writer writer;
     private final Set<String> finished = new HashSet<>();
     NaturalWaystones(Lumistones plugin) {
         this.plugin = plugin;
         eligible = new NamespacedKey(plugin, "natural_generation");
         file = new File(plugin.getDataFolder(), "natural-generation.yml");
+        writer = new DataFiles.Writer(plugin, file, this::snapshot);
     }
     void enable() {
         DataFiles.ids(DataFiles.read(file), "finished").forEach(id -> finished.add(id.toString()));
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
+    }
+    void disable() {
+        // A failed load or a server with no completed rolls must leave the file alone.
+        writer.close(false);
     }
     @EventHandler(priority = EventPriority.MONITOR)
     public void populate(ChunkPopulateEvent event) {
@@ -112,9 +118,12 @@ final class NaturalWaystones implements Listener {
     }
     private void finish(UUID id) {
         finished.add(id.toString());
+        writer.save();
+    }
+    private YamlConfiguration snapshot() {
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.set("finished", finished.stream().sorted().toList());
-        DataFiles.write(plugin, file.toPath(), yaml);
+        return yaml;
     }
     static UUID structureId(UUID world, String type, BoundingBox box) {
         return UUID.nameUUIDFromBytes(("lumistones:natural:" + world + ":" + type + ":" + box.getMinX() + ":"

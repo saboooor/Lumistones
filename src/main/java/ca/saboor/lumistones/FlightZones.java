@@ -59,7 +59,6 @@ final class FlightZones implements Listener {
     private static final int NAME_LIMIT = 40;
     private static final String INPUT_WIDTH = "width";
     private static final String INPUT_HEIGHT = "height";
-    private static final long SAVE_RETRY_TICKS = 5L * 20;
     /** Used when an older config.yml has no flight-zone section, so every lookup falls back to its default. */
     private static final ConfigurationSection EMPTY_SECTION = new MemoryConfiguration();
 
@@ -76,8 +75,7 @@ final class FlightZones implements Listener {
     private final NamespacedKey itemKey;
     private Material material;
     private BukkitTask task;
-    /** Only one retry can be pending, even if more grants change during a storage outage. */
-    private BukkitTask saveRetry;
+    private final DataFiles.Writer writer;
     private volatile boolean grantsDirty;
     private boolean loaded;
     private final Map<String, BlockBreakEvent> removing = new java.util.HashMap<>();
@@ -85,6 +83,7 @@ final class FlightZones implements Listener {
     FlightZones(Lumistones plugin) {
         this.plugin = plugin;
         this.dataFile = new File(plugin.getDataFolder(), "flight-zones.yml");
+        this.writer = new DataFiles.Writer(plugin, dataFile, this::snapshot);
         this.itemKey = new NamespacedKey(plugin, "flight_zone_item");
     }
 
@@ -106,13 +105,12 @@ final class FlightZones implements Listener {
             task.cancel();
             task = null;
         }
-        cancelSaveRetry();
         for (Player player : Bukkit.getOnlinePlayers()) {
             boolean revoke = granted.remove(player.getUniqueId()) != null;
             revoke |= pendingRevoke.remove(player.getUniqueId());
             if (revoke) revokeFlight(player);
         }
-        save();
+        if (loaded) writer.close(true);
     }
 
     private void startTask() {
@@ -278,7 +276,7 @@ final class FlightZones implements Listener {
         if (!zones.isEmpty() || !granted.isEmpty() || !pendingRevoke.isEmpty()) {
             for (Player player : Bukkit.getOnlinePlayers()) updatePlayer(player);
         }
-        if (grantsDirty && saveRetry == null) save();
+        if (grantsDirty && !writer.pending()) save();
     }
 
     private void updatePlayer(Player player) {
@@ -701,16 +699,13 @@ final class FlightZones implements Listener {
         pendingRevoke.addAll(DataFiles.ids(yaml, "granted-flight"));
     }
 
-    private void cancelSaveRetry() {
-        if (saveRetry != null) {
-            saveRetry.cancel();
-            saveRetry = null;
-        }
+    private void save() {
+        if (loaded) writer.save();
+        else grantsDirty = false;
     }
 
-    private void save() {
+    private YamlConfiguration snapshot() {
         grantsDirty = false;
-        if (!loaded) return;
         YamlConfiguration yaml = new YamlConfiguration();
         for (FlightZone zone : zones.values()) {
             String path = "zones." + zone.id + ".";
@@ -728,15 +723,7 @@ final class FlightZones implements Listener {
         granted.keySet().forEach(id -> outstanding.add(id.toString()));
         pendingRevoke.forEach(id -> outstanding.add(id.toString()));
         yaml.set("granted-flight", outstanding.stream().distinct().sorted().toList());
-        if (DataFiles.tryWrite(plugin, dataFile.toPath(), yaml)) {
-            cancelSaveRetry();
-        } else if (task != null && saveRetry == null) {
-            // Collect current zones and grants at retry time. A player may have left since the failure.
-            saveRetry = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                saveRetry = null;
-                save();
-            }, SAVE_RETRY_TICKS);
-        }
+        return yaml;
     }
 
     static final class FlightZone {

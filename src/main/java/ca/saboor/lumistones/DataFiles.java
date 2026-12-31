@@ -3,10 +3,12 @@ package ca.saboor.lumistones;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 import java.io.File;
 import java.nio.file.*;
 import java.io.IOException;
 import java.util.*;
+import java.util.function.Supplier;
 
 final class DataFiles {
     private DataFiles() {}
@@ -75,11 +77,52 @@ final class DataFiles {
         return new IllegalStateException("Invalid " + path + ", expected " + expected + "; refusing to overwrite data");
     }
 
-    static void write(JavaPlugin plugin, Path path, YamlConfiguration yaml) {
-        tryWrite(plugin, path, yaml);
+    /** One server-thread retry per file. Always rebuild from the latest live data. */
+    static final class Writer {
+        private static final long RETRY_TICKS = 5L * 20;
+        private final JavaPlugin plugin;
+        private final Path path;
+        private final Supplier<YamlConfiguration> snapshot;
+        private BukkitTask retry;
+        private boolean closed;
+
+        Writer(JavaPlugin plugin, File file, Supplier<YamlConfiguration> snapshot) {
+            this.plugin = plugin;
+            this.path = file.toPath();
+            this.snapshot = snapshot;
+        }
+
+        boolean pending() { return retry != null; }
+
+        void save() {
+            if (closed) return;
+            if (tryWrite(plugin, path, snapshot.get())) {
+                cancelRetry();
+            } else if (!pending()) {
+                retry = plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+                    retry = null;
+                    save();
+                }, RETRY_TICKS);
+            }
+        }
+
+        void close(boolean forceSave) {
+            if (closed) return;
+            closed = true;
+            if (forceSave || pending()) {
+                cancelRetry();
+                tryWrite(plugin, path, snapshot.get());
+            }
+        }
+
+        private void cancelRetry() {
+            if (retry == null) return;
+            retry.cancel();
+            retry = null;
+        }
     }
 
-    static boolean tryWrite(JavaPlugin plugin, Path path, YamlConfiguration yaml) {
+    private static boolean tryWrite(JavaPlugin plugin, Path path, YamlConfiguration yaml) {
         try {
             Path temp = path.resolveSibling(path.getFileName() + ".tmp");
             Files.writeString(temp, yaml.saveToString());

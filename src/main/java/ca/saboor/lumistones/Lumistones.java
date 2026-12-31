@@ -31,7 +31,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     private long nextCooldownCleanup;
     private final Map<UUID, PendingTravel> pending = new HashMap<>();
     NamespacedKey entityKey, itemKey;
-    private boolean dataLoaded;
+    private DataFiles.Writer stoneWriter;
+    private NaturalWaystones generation;
     private StoneModel model;
     private Dialogs dialogs;
     private WaystoneEffects effects;
@@ -75,10 +76,10 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
 
     @Override public void onEnable() {
         saveDefaultConfig(); entityKey = new NamespacedKey(this, "stone"); itemKey = new NamespacedKey(this, "item");
-        model = new StoneModel(this); dialogs = new Dialogs(this); load(); dataLoaded = true; recipes();
+        model = new StoneModel(this); dialogs = new Dialogs(this); load(); recipes();
         bedrockForms = new BedrockForms(this); bedrockForms.refresh();
         flightZones = new FlightZones(this); flightZones.enable();
-        new NaturalWaystones(this).enable();
+        generation = new NaturalWaystones(this); generation.enable();
         effects = new WaystoneEffects(this); effects.enable();
         getServer().getPluginManager().registerEvents(this, this);
         Objects.requireNonNull(getCommand("lumistones")).setExecutor(this); getCommand("lumistones").setTabCompleter(this);
@@ -87,7 +88,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     }
     @Override public void onDisable() {
         pending.values().forEach(trip -> trip.task.cancel()); pending.clear();
-        save();
+        if (stoneWriter != null) stoneWriter.close(true);
+        if (generation != null) generation.disable();
         if (flightZones != null) flightZones.disable();
         if (model != null) for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks()) {
             if (!chunk.isEntitiesLoaded()) continue;
@@ -95,7 +97,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         }
     }
     private void load() {
-        YamlConfiguration data = DataFiles.read(new File(getDataFolder(), "stones.yml"));
+        File file = new File(getDataFolder(), "stones.yml");
+        YamlConfiguration data = DataFiles.read(file);
         var section = DataFiles.section(data, "stones");
         if (section != null) for (String id : section.getKeys(false)) try {
             String root = "stones." + id + ".";
@@ -113,9 +116,13 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         } catch (RuntimeException e) { throw new IllegalStateException("Invalid waystone record " + id + "; refusing to overwrite data", e); }
         discoveries.putAll(DataFiles.discoveries(data, "discoveries"));
         worldDiscoveries.load(data);
+        // Never install a writer until every section has passed validation.
+        stoneWriter = new DataFiles.Writer(this, file, this::stoneSnapshot);
     }
     private void save() {
-        if (!dataLoaded) return;
+        if (stoneWriter != null) stoneWriter.save();
+    }
+    private YamlConfiguration stoneSnapshot() {
         YamlConfiguration data = new YamlConfiguration();
         for (Stone stone : stones.values()) {
             String root = "stones." + stone.id() + ".";
@@ -125,7 +132,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         }
         discoveries.forEach((player, ids) -> data.set("discoveries." + player, ids.stream().map(UUID::toString).toList()));
         worldDiscoveries.save(data);
-        DataFiles.write(this, getDataFolder().toPath().resolve("stones.yml"), data);
+        return data;
     }
     private ItemStack item(String type) {
         ItemStack item = new ItemStack(type.equals("waystone") ? parseMaterial(getConfig().getString("waystone-material", "LODESTONE"), Material.LODESTONE, "waystone-material") : Material.PAPER);

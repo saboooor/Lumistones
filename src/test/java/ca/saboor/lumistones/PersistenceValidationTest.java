@@ -79,8 +79,11 @@ class PersistenceValidationTest {
     }
 
     @Test void malformedGenerationHistoryIsRejectedBeforeRegisteringEvents() throws Exception {
-        Files.writeString(directory.resolve("natural-generation.yml"), "finished: invalid");
-        assertThrows(IllegalStateException.class, () -> new NaturalWaystones(plugin).enable());
+        Path file = Files.writeString(directory.resolve("natural-generation.yml"), "finished: invalid");
+        NaturalWaystones generation = new NaturalWaystones(plugin);
+        assertThrows(IllegalStateException.class, generation::enable);
+        generation.disable();
+        assertEquals("finished: invalid", Files.readString(file));
     }
 
     @Test void caseVariantsCannotOverwriteAnotherPlayersDiscoveryList() throws Exception {
