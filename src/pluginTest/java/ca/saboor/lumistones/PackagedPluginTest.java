@@ -174,6 +174,40 @@ class PackagedPluginTest {
         return id;
     }
 
+    @Test void breakingTheUpperWallDuringWarmupLeavesXpAndCooldownUntouched() throws Exception {
+        String id = readyForTravel();
+        var origin = player.getLocation();
+        command("tp", id);
+        world.getBlockAt(128, 66, 128).setType(Material.AIR);
+        server.getScheduler().performTicks(21);
+        assertEquals(origin, player.getLocation());
+        assertEquals(5, player.getLevel());
+
+        placeAnchor(128);
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        assertEquals(0, player.getLocation().distance(new Location(world, 129.5, 65, 128.5)), 0.01);
+        assertEquals(4, player.getLevel());
+    }
+
+    @Test void savedSingleWallAnchorRemainsUsableWithTallerServerDefault() throws Exception {
+        var data = new YamlConfiguration();
+        String id = addStone(data, "Old Home", 128);
+        data.set("stones." + id + ".anchor-height", 1);
+        data.set("discoveries." + player.getUniqueId(), List.of(id));
+        data.save(stones);
+        enable();
+        configureCommandTravel();
+        world.getBlockAt(128, 65, 128).setType(Material.POLISHED_TUFF_WALL);
+        world.getBlockAt(129, 64, 128).setType(Material.STONE);
+        player.setLevel(5);
+
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        assertEquals(0, player.getLocation().distance(new Location(world, 129.5, 65, 128.5)), 0.01);
+        assertEquals(4, player.getLevel());
+    }
+
     @Test void higherPriceDuringWarmupRequiresAnotherSelectionAndDoesNotStartCooldown() throws Exception {
         String id = readyForTravel();
         var origin = player.getLocation();

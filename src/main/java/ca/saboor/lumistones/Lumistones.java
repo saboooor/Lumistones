@@ -41,11 +41,13 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     private static final class PendingTravel {
         final UUID token;
         final BukkitTask task;
+        final World destinationWorld;
         boolean completing;
 
-        PendingTravel(UUID token, BukkitTask task) {
+        PendingTravel(UUID token, BukkitTask task, World destinationWorld) {
             this.token = token;
             this.task = task;
+            this.destinationWorld = destinationWorld;
         }
     }
     record BlockKey(UUID worldId, int x, int y, int z) {
@@ -400,16 +402,28 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (!worldEnabled(player.getWorld())) return false;
         if (session.remote()) return getConfig().getBoolean("teleport.command-travel", false);
         if (session.scroll()) return getConfig().getBoolean("scroll.enabled") && isItem(player.getInventory().getItemInMainHand(), "scroll");
-        Stone source = stones.get(session.source()); return source != null && known(player, source) && near(player, source) && source.location().getBlock().getType() == Material.POLISHED_TUFF_WALL;
+        Stone source = stones.get(session.source());
+        return source != null && known(player, source) && near(player, source) && intactAnchor(source, player.getWorld());
+    }
+    private boolean intactAnchor(Stone stone, World world) {
+        if (Bukkit.getWorld(stone.world()) != world || stone.y() < world.getMinHeight()
+                || (long) stone.y() + stone.anchorHeight() > world.getMaxHeight()) return false;
+        // Mining any wall retrieves the stone on the next tick. Its record can still be present.
+        for (int dy = 0; dy < stone.anchorHeight(); dy++) {
+            if (world.getBlockAt(stone.x(), stone.y() + dy, stone.z()).getType() != Material.POLISHED_TUFF_WALL) return false;
+        }
+        return true;
     }
     private void travel(Player player, Session session, Stone target) {
-        if (!worldEnabled(player.getWorld()) || !worldEnabled(target.location().getWorld())) { tell(player, "Waystones are disabled in this world."); return; }
+        if (!worldEnabled(player.getWorld())) { tell(player, "Waystones are disabled in this world."); return; }
+        World destinationWorld = Bukkit.getWorld(target.world());
+        if (destinationWorld == null) { tell(player, "The destination world is unavailable."); return; }
+        if (!worldEnabled(destinationWorld)) { tell(player, "The destination world is disabled."); return; }
         if (!worldDiscovered(player, target.world())) { showDialog(player, Dialogs.worldDiscoveryRequired()); return; }
         if (!permission(player, "lumistones.use") || !known(player, target) || !validSource(player, session) || target.id().equals(session.source())) { tell(player, "This travel selection is no longer available."); return; }
         if (pending.containsKey(player.getUniqueId())) { tell(player, "A teleport is already in progress."); return; }
         if (cooldowns.getOrDefault(player.getUniqueId(), 0L) > System.currentTimeMillis()) { tell(player, "Your waystone is still recharging."); return; }
         if (!getConfig().getBoolean("teleport.cross-world") && !target.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
-        if (target.location().getWorld() == null) { tell(player, "The destination world is unavailable."); return; }
         if (player.isInsideVehicle() || player.isGliding()) { tell(player, "Dismount and stop gliding before travelling."); return; }
         Cost quoted = travelCost(player, target, session.scroll());
         if (!EconomyPayment.affordable(player, quoted)) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
@@ -424,7 +438,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                 pending.remove(player.getUniqueId(), trip);
             }
         }, Math.max(1, warmup * 20));
-        pending.put(player.getUniqueId(), new PendingTravel(session.token(), task));
+        pending.put(player.getUniqueId(), new PendingTravel(session.token(), task, destinationWorld));
         if (warmup > 0) {
             player.sendMessage(TextStyles.component(info("Travelling to " + target.name() + "… Stay still. "))
                     .append(Component.text("[/ls cancel]", NamedTextColor.YELLOW)
@@ -433,22 +447,22 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     }
     private void finishTravel(Player player, Session session, Stone target, Location start, Cost quoted, PendingTravel trip) {
         // A retrieved stone keeps its ID when placed at a different destination.
-        Stone current = stones.get(target.id());
-        if (current == null || !target.world().equals(current.world()) || target.x() != current.x()
-                || target.y() != current.y() || target.z() != current.z()
+        Stone current = currentPlacement(target);
+        if (current == null
                 || !player.isOnline() || player.isInsideVehicle() || player.isGliding()
                 || !permission(player, "lumistones.use") || !validSource(player, session)
                 || player.getWorld() != start.getWorld() || player.getLocation().distanceSquared(start) > .04
                 || !known(player, current)) { tell(player, "Teleport cancelled."); return; }
         if (!getConfig().getBoolean("teleport.cross-world") && !current.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
-        if (!worldEnabled(current.location().getWorld())) { tell(player, "The destination world is disabled."); return; }
+        if (Bukkit.getWorld(current.world()) != trip.destinationWorld) { tell(player, "The destination world is unavailable."); return; }
+        if (!worldEnabled(trip.destinationWorld)) { tell(player, "The destination world is disabled."); return; }
         Cost cost = travelCost(player, current, session.scroll());
         if (cost.levels() > quoted.levels() || cost.money() > quoted.money()) {
             tell(player, "The travel cost increased to " + cost.label() + ". Select the destination again to confirm.");
             return;
         }
         if (!EconomyPayment.affordable(player, cost)) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
-        Location destination = safeLanding(current, player);
+        Location destination = safeLanding(current, player, trip.destinationWorld);
         if (destination == null) { tell(player, "The destination has no safe landing space."); return; }
         // Chunk loads and economy checks can run listeners that cancel or replace the trip.
         if (pending.get(player.getUniqueId()) != trip) return;
@@ -469,14 +483,14 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         long seconds = getConfig().getLong("teleport.cooldown-seconds");
         if (seconds > 0) cooldowns.put(player, now + Math.min(seconds, (Long.MAX_VALUE - now) / 1000) * 1000);
     }
-    private Location safeLanding(Stone stone, Player player) {
-        World world = stone.location().getWorld(); if (world == null) return null;
-        world.getChunkAt(stone.x() >> 4, stone.z() >> 4).load();
-        if (stone.location().getBlock().getType() != Material.POLISHED_TUFF_WALL) return null;
+    private Location safeLanding(Stone stone, Player player, World world) {
+        Chunk chunk = world.getChunkAt(stone.x() >> 4, stone.z() >> 4);
+        if (!chunk.isLoaded() && !chunk.load()) return null;
+        if (!intactAnchor(stone, world)) return null;
         for (int radius = 1; radius <= 3; radius++) for (int dx = -radius; dx <= radius; dx++) for (int dz = -radius; dz <= radius; dz++) {
             if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
             for (int dy : new int[]{0, 1, -1, 2, -2}) {
-                Location location = stone.location().add(dx + .5, dy, dz + .5);
+                Location location = new Location(world, stone.x() + (dx + .5), stone.y() + dy, stone.z() + (dz + .5));
                 if (outsideLandingBounds(location)) continue;
                 Block feet = location.getBlock(), head = feet.getRelative(0, 1, 0), floor = feet.getRelative(0, -1, 0);
                 if (!feet.isEmpty() || !head.isEmpty() || !supportsLanding(floor) || reserved(feet) || reserved(head)) continue;

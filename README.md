@@ -56,7 +56,7 @@ Travel has configurable warmup and cooldown. During warmup, click **[/ls cancel]
 
 The price at the start of warmup sets a limit for each currency. If either the XP or money charge increases, select the destination again to confirm the new price. Lower prices apply automatically. A denied or failed teleport refunds any money withdrawn. XP, scrolls, and cooldowns apply only after arrival.
 
-Mounted or gliding players cannot travel. A destination needs an empty two-block-high landing area, solid non-hazardous ground within three blocks, and space inside the world border. Partial blocks must support the centre of the landing without obstructing the player's feet.
+Mounted or gliding players cannot travel. Each waystone used for a trip needs its complete stack of polished tuff walls. If the destination world unloads or reloads during warmup, select the stone again once the world is available. A destination needs an empty two-block-high landing area, solid non-hazardous ground within three blocks, and space inside the world border. Partial blocks must support the centre of the landing without obstructing the player's feet.
 
 Set `teleport.require-world-discovery: true` to require each player to visit a world
 before using Lumistones to travel there. Enter it through a portal or another
