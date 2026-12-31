@@ -4,6 +4,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.TextDisplay;
 import org.junit.jupiter.api.*;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -32,6 +33,48 @@ class StoneAccessTest {
         assertTrue(shared.named("New").material(org.bukkit.Material.BRICKS).withOwnerHead(true).publicAccess());
         assertFalse(shared.visibility(true).publicAccess());
     }
+    @Test void globalTravelDoesNotRevealUndiscoveredOverlays() {
+        plugin.getConfig().set("waystones.public.enabled", true);
+        var global = stone.withPublicAccess(true);
+        var label = mock(TextDisplay.class);
+        when(label.isValid()).thenReturn(true);
+
+        assertTrue(plugin.known(player, global));
+        StoneModel.updateVisibility(plugin, player, global, List.of(label));
+        verify(player).hideEntity(plugin, label);
+        verify(player, never()).showEntity(plugin, label);
+    }
+
+    @Test void removingGlobalDiscoveryHidesOverlaysUntilTheNextActivation() {
+        plugin.getConfig().set("waystones.public.enabled", true);
+        var global = stone.withPublicAccess(true);
+        var rune = mock(TextDisplay.class);
+        when(rune.isValid()).thenReturn(true);
+        discoveries.put(visitor, Set.of(global.id()));
+        StoneModel.updateVisibility(plugin, player, global, List.of(rune));
+        discoveries.remove(visitor);
+        assertTrue(plugin.known(player, global));
+        StoneModel.updateVisibility(plugin, player, global, List.of(rune));
+        discoveries.put(visitor, Set.of(global.id()));
+        StoneModel.updateVisibility(plugin, player, global, List.of(rune));
+
+        var order = inOrder(player);
+        order.verify(player).showEntity(plugin, rune);
+        order.verify(player).hideEntity(plugin, rune);
+        order.verify(player).showEntity(plugin, rune);
+    }
+
+    @Test void savedActivationStillRespectsPrivacyAndWorldRestrictionsForOverlays() {
+        discoveries.put(visitor, Set.of(stone.id()));
+        var label = mock(TextDisplay.class);
+        when(label.isValid()).thenReturn(true);
+        StoneModel.updateVisibility(plugin, player, stone.visibility(true), List.of(label));
+        doReturn(false).when(plugin).worldDiscovered(player, stone.world());
+        StoneModel.updateVisibility(plugin, player, stone, List.of(label));
+        verify(player, times(2)).hideEntity(plugin, label);
+        verify(player, never()).showEntity(plugin, label);
+    }
+
     @Test void reachUsesTheNearestWallInTheSavedStack() {
         var tall = new Stone(stone.id(), visitor, stone.world(), -4, 64, 8, "Tower", false, Material.BRICKS, 16);
         World world = mock(World.class);

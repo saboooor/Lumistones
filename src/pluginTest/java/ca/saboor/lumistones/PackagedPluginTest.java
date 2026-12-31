@@ -2,6 +2,9 @@ package ca.saboor.lumistones;
 
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.*;
@@ -70,31 +73,200 @@ class PackagedPluginTest {
         }
     }
 
-    @Test void travelChargesOnlyOnArrivalAndRetrievalPreservesTheSavedStone() throws Exception {
+    private String addStone(YamlConfiguration data, String name, int x) {
         String id = UUID.randomUUID().toString();
-        String root = "stones." + id + ".";
-        String discoveries = "discoveries." + player.getUniqueId();
+        var stone = data.createSection("stones." + id);
+        stone.set("name", name);
+        stone.set("owner", player.getUniqueId().toString());
+        stone.set("world", world.getUID().toString());
+        stone.set("x", x);
+        stone.set("y", 65);
+        stone.set("z", 128);
+        return id;
+    }
+
+    @Test void malformedLegacyVisibilityStillPreventsOverwritingTheSave() throws Exception {
         var data = new YamlConfiguration();
-        data.set(root + "name", "North Home");
-        data.set(root + "owner", player.getUniqueId().toString());
-        data.set(root + "world", world.getUID().toString());
-        data.set(root + "x", 128);
-        data.set(root + "y", 65);
-        data.set(root + "z", 128);
-        data.set(discoveries, List.of(id));
+        String id = addStone(data, "Old Home", 128);
+        data.set("stones." + id + ".public", "invalid");
+        data.save(stones);
+        String original = Files.readString(stones.toPath());
+
+        var error = assertThrows(IllegalStateException.class, plugin::onEnable);
+        assertTrue(error.getCause().getMessage().contains("stones." + id + ".public"));
+        plugin.onDisable();
+        assertEquals(original, Files.readString(stones.toPath()));
+    }
+
+    @Test void legacyPublicFlagCannotPublishAStoneWhenGlobalTravelIsEnabled() throws Exception {
+        var visitor = server.addPlayer("Sam");
+        var data = new YamlConfiguration();
+        String legacy = addStone(data, "Old Home", 128);
+        String global = addStone(data, "Global Station", 256);
+        data.set("stones." + legacy + ".public", true);
+        data.set("stones." + global + ".public", true);
+        data.set("stones." + global + ".private", false);
+        String activations = "discoveries." + player.getUniqueId();
+        data.set(activations, List.of(legacy));
         data.save(stones);
         enable();
+        plugin.getConfig().set("waystones.public.enabled", true);
+        configureCommandTravel();
+        for (int x : List.of(128, 256)) {
+            placeAnchor(x);
+            world.getBlockAt(x + 1, 64, 128).setType(Material.STONE);
+        }
+        visitor.setLevel(5);
+        var origin = visitor.getLocation();
+        assertTrue(server.execute("lumistones", visitor, "tp", legacy).hasSucceeded());
+        server.getScheduler().performTicks(21);
+        assertEquals(origin, visitor.getLocation());
+        assertEquals(5, visitor.getLevel());
+        assertTrue(server.execute("lumistones", visitor, "tp", global).hasSucceeded());
+        server.getScheduler().performTicks(21);
+        assertEquals(0, visitor.getLocation().distance(new Location(world, 257.5, 65, 128.5)), 0.01);
+        assertEquals(4, visitor.getLevel());
+
+        var command = Objects.requireNonNull(server.getPluginCommand("lumistones"));
+        assertEquals(List.of(global), command.tabComplete(visitor, "ls", new String[]{"tp", ""}));
+        assertEquals(Set.of(legacy, global), Set.copyOf(command.tabComplete(player, "ls", new String[]{"tp", ""})));
+        server.getPluginManager().disablePlugin(plugin);
+        var saved = read(stones);
+        assertFalse(saved.getBoolean("stones." + legacy + ".private", true));
+        assertFalse(saved.getBoolean("stones." + legacy + ".public", true));
+        assertTrue(saved.getBoolean("stones." + global + ".public"));
+        assertEquals(List.of(legacy), saved.getStringList(activations));
+        assertTrue(saved.getStringList("discoveries." + visitor.getUniqueId()).isEmpty());
+    }
+
+    private String travelFixture() throws Exception {
+        var data = new YamlConfiguration();
+        String id = addStone(data, "North Home", 128);
+        data.set("discoveries." + player.getUniqueId(), List.of(id));
+        data.save(stones);
+        enable();
+        configureCommandTravel();
+        placeAnchor(128);
+        player.setLevel(5);
+        return id;
+    }
+
+    private void configureCommandTravel() {
         plugin.getConfig().set("teleport.command-travel", true);
         plugin.getConfig().set("teleport.warmup-seconds", 1);
         plugin.getConfig().set("effects.teleport-particles", false);
         plugin.getConfig().set("effects.teleport-title", false);
         plugin.getConfig().set("effects.enchantment-particles", false);
         plugin.getConfig().set("teleport-sound", "NONE");
-        var base = world.getBlockAt(128, 65, 128);
+    }
+
+    private void placeAnchor(int x) {
+        var base = world.getBlockAt(x, 65, 128);
         var top = base.getRelative(0, 1, 0);
         base.setType(Material.POLISHED_TUFF_WALL);
         top.setType(Material.POLISHED_TUFF_WALL);
-        player.setLevel(5);
+    }
+
+    private String readyForTravel() throws Exception {
+        String id = travelFixture();
+        world.getBlockAt(129, 64, 128).setType(Material.STONE);
+        plugin.getConfig().set("teleport.cooldown-seconds", 60);
+        return id;
+    }
+
+    @Test void higherPriceDuringWarmupRequiresAnotherSelectionAndDoesNotStartCooldown() throws Exception {
+        String id = readyForTravel();
+        var origin = player.getLocation();
+        command("tp", id);
+        plugin.getConfig().set("xp.minimum-cost.levels", 3);
+        server.getScheduler().performTicks(21);
+        assertEquals(origin, player.getLocation());
+        assertEquals(5, player.getLevel());
+
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        assertEquals(0, player.getLocation().distance(new Location(world, 129.5, 65, 128.5)), 0.01);
+        assertEquals(2, player.getLevel());
+    }
+
+    @Test void lowerPriceDuringWarmupIsPassedOnToThePlayer() throws Exception {
+        String id = readyForTravel();
+        plugin.getConfig().set("xp.minimum-cost.levels", 3);
+        command("tp", id);
+        plugin.getConfig().set("xp.minimum-cost.levels", 1);
+        server.getScheduler().performTicks(21);
+        assertEquals(4, player.getLevel());
+    }
+
+    @Test void cancelledTeleportCallbackCannotQueueASecondCharge() throws Exception {
+        String id = readyForTravel();
+        var origin = player.getLocation();
+        var listener = new Listener() {
+            int attempts;
+            @EventHandler public void intercept(PlayerTeleportEvent event) {
+                if (event.getPlayer() != player || ++attempts > 1) return;
+                event.setCancelled(true);
+                command("tp", id);
+            }
+        };
+        server.getPluginManager().registerEvents(listener, plugin);
+        command("tp", id);
+        server.getScheduler().performTicks(45);
+        assertEquals(1, listener.attempts);
+        assertEquals(origin, player.getLocation());
+        assertEquals(5, player.getLevel());
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        assertEquals(2, listener.attempts);
+        assertEquals(4, player.getLevel());
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        assertEquals(2, listener.attempts);
+    }
+
+    @Test void cancelledMovementAndLookingAroundDoNotInterruptWarmup() throws Exception {
+        String id = readyForTravel();
+        server.getPluginManager().registerEvents(new Listener() {
+            @EventHandler public void cancelCommand(PlayerTeleportEvent event) {
+                if (event.getCause() == PlayerTeleportEvent.TeleportCause.COMMAND) event.setCancelled(true);
+            }
+        }, plugin);
+        command("tp", id);
+        var origin = player.getLocation();
+        assertFalse(player.teleport(origin.clone().add(3, 0, 0), PlayerTeleportEvent.TeleportCause.COMMAND));
+        origin.setYaw(90);
+        assertTrue(player.teleport(origin));
+        server.getScheduler().performTicks(21);
+        assertEquals(4, player.getLevel());
+        assertEquals(90, player.getLocation().getYaw());
+    }
+
+    @Test void veryLongCooldownCannotWrapIntoAnExpiredTime() throws Exception {
+        String id = readyForTravel();
+        plugin.getConfig().set("teleport.cooldown-seconds", Long.MAX_VALUE);
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        assertEquals(4, player.getLevel());
+    }
+
+    @Test void teleportAwayAndBackStillInterruptsWarmup() throws Exception {
+        String id = readyForTravel();
+        var origin = player.getLocation();
+        command("tp", id);
+        assertTrue(player.teleport(origin.clone().add(10, 0, 0)));
+        assertTrue(player.teleport(origin));
+        server.getScheduler().performTicks(21);
+        assertEquals(origin, player.getLocation());
+        assertEquals(5, player.getLevel());
+    }
+
+    @Test void travelChargesOnlyOnArrivalAndRetrievalPreservesTheSavedStone() throws Exception {
+        String id = travelFixture();
+        var base = world.getBlockAt(128, 65, 128);
+        var top = base.getRelative(0, 1, 0);
+        String discoveries = "discoveries." + player.getUniqueId();
         var origin = player.getLocation();
         command("tp", id);
         server.getScheduler().performTicks(21);
@@ -124,7 +296,7 @@ class PackagedPluginTest {
         assertFalse(saved.getStringList(discoveries).contains(id));
     }
 
-    @Test void flightGrantIsRecordedAndClearedOnExitAndShutdown() throws Exception {
+    private YamlConfiguration flightPlot() {
         var data = new YamlConfiguration();
         var zone = data.createSection("zones.plot");
         zone.set("owner", player.getUniqueId().toString());
@@ -132,7 +304,11 @@ class PackagedPluginTest {
         zone.set("x", 0);
         zone.set("y", 65);
         zone.set("z", 0);
-        data.save(zones);
+        return data;
+    }
+
+    @Test void flightGrantIsRecordedAndClearedOnExitAndShutdown() throws Exception {
+        flightPlot().save(zones);
         enable();
         checkFlight(0, true);
         checkFlight(-32, false);
@@ -140,6 +316,85 @@ class PackagedPluginTest {
         server.getPluginManager().disablePlugin(plugin);
         assertFalse(player.getAllowFlight());
         assertTrue(read(zones).getStringList("granted-flight").isEmpty());
+    }
+
+    private void withBlockedFlightSave(Runnable action) throws Exception {
+        // Block only this save, without depending on filesystem permissions.
+        var blocked = Files.createDirectory(zones.toPath().resolveSibling("flight-zones.yml.tmp"));
+        try {
+            action.run();
+        } finally {
+            Files.delete(blocked);
+        }
+    }
+
+    @Test void failedFlightGrantIsSavedAfterStorageRecoversWithoutAnotherPlayerChange() throws Exception {
+        var data = flightPlot();
+        String offline = UUID.randomUUID().toString();
+        data.set("granted-flight", List.of(offline));
+        data.save(zones);
+        enable();
+        assertTrue(player.teleport(new Location(world, .5, 65, .5)));
+        withBlockedFlightSave(() -> server.getScheduler().performTicks(11));
+        assertTrue(player.getAllowFlight());
+        assertEquals(List.of(offline), read(zones).getStringList("granted-flight"));
+
+        server.getScheduler().performTicks(120);
+        assertEquals(Set.of(offline, player.getUniqueId().toString()),
+                new HashSet<>(read(zones).getStringList("granted-flight")));
+    }
+
+    @Test void failedRemovalOfLastRecoveredGrantRetriesWithNoZonesLeft() throws Exception {
+        var data = new YamlConfiguration();
+        var stale = List.of(player.getUniqueId().toString());
+        data.set("granted-flight", stale);
+        data.save(zones);
+        player.setAllowFlight(true);
+        enable();
+        withBlockedFlightSave(() -> server.getScheduler().performTicks(11));
+        assertFalse(player.getAllowFlight());
+        assertEquals(stale, read(zones).getStringList("granted-flight"));
+
+        server.getScheduler().performTicks(120);
+        assertTrue(read(zones).getStringList("granted-flight").isEmpty());
+    }
+
+    @Test void failedMarkerRemovalIsRetriedEvenWithoutFlightGrants() throws Exception {
+        flightPlot().save(zones);
+        enable();
+        withBlockedFlightSave(() -> assertTrue(server.execute("lumistones", server.getConsoleSender(),
+                "fz", "remove", "plot").hasSucceeded()));
+        assertTrue(read(zones).isConfigurationSection("zones.plot"));
+
+        server.getScheduler().performTicks(120);
+        assertFalse(read(zones).contains("zones.plot"));
+    }
+
+    @Test void retryAfterReloadAndAnotherWriteFailureUsesCurrentPlayers() throws Exception {
+        flightPlot().save(zones);
+        enable();
+        player.setOp(true);
+        var next = server.addPlayer("Sam");
+        next.setGameMode(GameMode.SURVIVAL);
+        var inside = new Location(world, .5, 65, .5);
+        var outside = new Location(world, -32, 65, .5);
+        assertTrue(player.teleport(inside));
+        assertTrue(next.teleport(outside));
+        withBlockedFlightSave(() -> {
+            server.getScheduler().performTicks(11);
+            assertTrue(player.getAllowFlight());
+            command("reload");
+            server.getScheduler().performTicks(110);
+            assertTrue(player.teleport(outside));
+            assertTrue(next.teleport(inside));
+            server.getScheduler().performTicks(20);
+        });
+        assertFalse(player.getAllowFlight());
+        assertTrue(next.getAllowFlight());
+        assertTrue(read(zones).getStringList("granted-flight").isEmpty());
+
+        server.getScheduler().performTicks(100);
+        assertEquals(List.of(next.getUniqueId().toString()), read(zones).getStringList("granted-flight"));
     }
 
     private void checkFlight(int x, boolean expected) throws Exception {

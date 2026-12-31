@@ -52,7 +52,11 @@ Hold the scroll in your main hand and right-click the air to choose an activated
 
 Command travel is disabled by default: click a waystone or use a scroll to travel. Set `teleport.command-travel: true` to enable the `/lumistones` teleport menu and `/lumistones tp <id>` from anywhere. These paths still use regular XP costs, warmup, cooldown, discovery, and destination safety checks. Administration and management commands remain available. Existing configurations with `command-travel: true` retain that explicit setting; change it to `false` and reload to disable command travel.
 
-Travel has configurable warmup and cooldown. During warmup, click **[/ls cancel]** in chat or type `/ls cancel` to stop your trip. Each chat link applies only to that trip. Cancellation works even when command travel is disabled and leaves your XP, money, scroll, and cooldown unchanged. Movement or damage also interrupts warmup. Mounted/gliding players cannot travel. A destination needs an empty two-block-high landing area, solid non-hazardous ground within three blocks, and space inside the world border. Missing worlds, blocked landings, and cancelled Bukkit teleport events do not charge XP or consume scrolls.
+Travel has configurable warmup and cooldown. During warmup, click **[/ls cancel]** in chat or type `/ls cancel` to stop your trip. Each chat link applies only to that trip. Cancellation works even when command travel is disabled and leaves your XP, money, scroll, and cooldown unchanged. Moving, teleporting away, or taking damage also interrupts warmup. Looking around and cancelled movement events leave the trip active.
+
+The price at the start of warmup sets a limit for each currency. If either the XP or money charge increases, select the destination again to confirm the new price. Lower prices apply automatically. A denied or failed teleport refunds any money withdrawn. XP, scrolls, and cooldowns apply only after arrival.
+
+Mounted or gliding players cannot travel. A destination needs an empty two-block-high landing area, solid non-hazardous ground within three blocks, and space inside the world border. Partial blocks must support the centre of the landing without obstructing the player's feet.
 
 Set `teleport.require-world-discovery: true` to require each player to visit a world
 before using Lumistones to travel there. Enter it through a portal or another
@@ -171,6 +175,8 @@ Width is the full square footprint centered on the marker. The bottom layer is t
 
 Outstanding grants are persisted, allowing restart/crash recovery. When flight is taken away mid-air, fall damage is ignored for the configured grace interval. Markers are protected from explosions, pistons, burning, fading, and fluids. Player retrieval uses Bukkit block-break events so protection plugins can reject it.
 
+If a write to `flight-zones.yml` fails, Lumistones logs the error and retries after 100 server ticks using the latest plots and grants. Shutdown cancels any pending retry and attempts one final save. Changes can still be lost if the server stops while storage is unavailable.
+
 ```yaml
 flight-zone:
   material: SEA_LANTERN
@@ -214,7 +220,9 @@ Placement requires solid, nonhazardous support, three clear blocks, a neighborin
 
 Java dialog buttons include native Minecraft sprite icons for travel, saving, retrieval, private access, and closing. These use vanilla item-atlas textures and require no resource pack. Bedrock forms keep readable text labels. The icon picker also includes crafting table, barrel, furnace, anvil, lantern, and enchanting table sprites. Choose **Custom** to enter an atlas ID and sprite ID, then select **Preview** and **Apply** to save the displayed sprite. For example, use `minecraft:blocks` with `minecraft:block/crafting_table_front`; item sprites use `minecraft:blocks` through 1.21.10 and `minecraft:items` from 1.21.11 onward. Resource pack sprites work when the client has the matching atlas and texture. Bedrock forms show the sprite ID instead of a graphical preview. Custom icons persist across restarts and retrieval. Stone names are treated as literal text rather than markup.
 
-Existing saved stones without the new `private` flag become discoverable stones; previous global visibility no longer applies. Existing individual activation records are preserved. Successful placement automatically discovers the stone for the player placing it, before saving and opening management.
+When upgrading, records without a `private` flag keep their individual activations and become local stones. Only records with an explicit `private` flag carry forward a global upgrade.
+
+Replacing a retrieved stone restores its owner and previous discoveries. The placer automatically discovers a local or global stone. Only the owner can gain a new discovery by placing a private stone. Owners and administrators also receive the management dialog.
 
 ## Editing the waystone model
 
@@ -299,7 +307,7 @@ The waystone management dialog saves the edited name when you press **Close**, w
 
 Management shows **Travel** and a **Visibility** submenu with **Private**, **Public**, and **Global** choices. The Retrieve button is removed; mine an anchor to retrieve the waystone. Close still saves the name, and Escape dismisses without saving.
 
-Name labels and rune overlays are hidden until that player discovers the stone by placing it or visiting and clicking it. The physical monument remains visible. Private access also hides overlays from other players who previously activated it; allowing access restores them. Paper per-player entity visibility handles spawning, activation, joins, chunk/model reloads, and privacy changes; PacketEvents is not required.
+Name labels and runes appear only after a player discovers the stone. Players can travel to an enabled global stone before discovery, but its overlays stay hidden until activation. The physical monument remains visible. Private access hides overlays from previous visitors until the owner restores access. Paper handles per-player visibility during spawning, activation, joins, chunk and model reloads, and privacy changes without requiring PacketEvents.
 
 Waystone names now appear as fixed overlays on all four faces of the part named `rim` (previously `top2`). They follow the rim’s dimensions and rotation and scale down to fit long names. `label.scale: 0.4` sets the maximum text scale; `label.enabled` and `label.view-range` still apply. Names and runes remain hidden until activation. For existing model.yml files, rename the part to `rim` and replace `label.height` with `label.scale`. Single resource-pack model overrides have no native rim and do not create these labels.
 

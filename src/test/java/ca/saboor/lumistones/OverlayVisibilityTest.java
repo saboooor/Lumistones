@@ -17,7 +17,7 @@ class OverlayVisibilityTest {
     @Test void activationShowsOverlayAndRevokedAccessHidesItAgain() {
         var plugin = mock(Lumistones.class); var player = mock(Player.class); var overlay = mock(TextDisplay.class);
         var stone = new Stone(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 0, 64, 0, "Home", false);
-        when(plugin.known(player, stone)).thenReturn(true, false);
+        when(plugin.canSeeOverlays(player, stone)).thenReturn(true, false);
         when(overlay.isValid()).thenReturn(true);
         StoneModel.updateVisibility(plugin, player, stone, List.of(overlay));
         StoneModel.updateVisibility(plugin, player, stone, List.of(overlay));
@@ -34,9 +34,9 @@ class OverlayVisibilityTest {
         }
         TextDisplay removed = mock(TextDisplay.class);
         faces.add(removed);
-        when(plugin.known(player, stone)).thenReturn(true);
+        when(plugin.canSeeOverlays(player, stone)).thenReturn(true);
         StoneModel.updateVisibility(plugin, player, stone, faces);
-        verify(plugin).known(player, stone);
+        verify(plugin).canSeeOverlays(player, stone);
         for (TextDisplay face : faces.subList(0, 8)) verify(player).showEntity(plugin, face);
         verifyNoMoreInteractions(player);
     }

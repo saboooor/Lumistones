@@ -9,14 +9,23 @@ import org.bukkit.inventory.ItemStack;
 final class TravelPayment {
     private TravelPayment() {}
     static boolean complete(Player player, Location destination, Cost cost, ItemStack scroll) {
-        if (!EconomyPayment.affordable(player, cost) || !EconomyPayment.transaction("withdrawPlayer", player, cost.money())) return false;
-        boolean teleported = false;
-        try { teleported = complete(player, destination, cost.levels(), scroll); return teleported; }
-        finally { if (!teleported) EconomyPayment.refund(player, new Cost(0, cost.money())); }
+        return complete(player, destination, cost, scroll, () -> {});
     }
-    static boolean complete(Player player, Location destination, int levels, ItemStack scroll) {
-        if (!player.teleport(destination, PlayerTeleportEvent.TeleportCause.PLUGIN)) return false;
-        if (levels > 0) player.giveExpLevels(-levels);
+
+    static boolean complete(Player player, Location destination, Cost cost, ItemStack scroll, Runnable onArrival) {
+        if (!EconomyPayment.affordable(player, cost)
+                || !EconomyPayment.transaction("withdrawPlayer", player, cost.money())) return false;
+        boolean arrived = false;
+        try {
+            arrived = player.teleport(destination, PlayerTeleportEvent.TeleportCause.PLUGIN);
+        } finally {
+            if (!arrived && cost.money() > 0) EconomyPayment.refund(player, new Cost(0, cost.money()));
+        }
+        if (!arrived) return false;
+
+        // A later inventory or XP callback cannot undo a successful teleport.
+        onArrival.run();
+        if (cost.levels() > 0) player.giveExpLevels(-cost.levels());
         if (scroll != null && player.getGameMode() != GameMode.CREATIVE) scroll.setAmount(scroll.getAmount() - 1);
         return true;
     }

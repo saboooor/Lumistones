@@ -25,6 +25,7 @@ class PendingWaystoneTest {
     private final ItemStack item = mock(ItemStack.class);
     private final Stone stone = new Stone(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             0, 64, 0, "North Gate", false, Material.BRICKS, 4);
+    private final Dialogs dialogs = mock(Dialogs.class);
     private final UUID visitor = UUID.randomUUID();
     private final Map<UUID, Stone> placing = new HashMap<>();
     private final List<Runnable> queued = new ArrayList<>();
@@ -41,7 +42,7 @@ class PendingWaystoneTest {
         doReturn(true).when(plugin).isBlock(Material.BRICKS);
         doNothing().when(plugin).createAnchors(any());
         for (var entry : Map.of("stones", new LinkedHashMap<>(), "placing", placing,
-                "discoveries", new HashMap<>(), "model", mock(StoneModel.class)).entrySet()) {
+                "discoveries", new HashMap<>(), "model", mock(StoneModel.class), "dialogs", dialogs).entrySet()) {
             var field = Lumistones.class.getDeclaredField(entry.getKey());
             field.setAccessible(true);
             field.set(plugin, entry.getValue());
@@ -67,8 +68,6 @@ class PendingWaystoneTest {
         when(item.getType()).thenReturn(Material.LODESTONE);
         when(meta.getPersistentDataContainer()).thenReturn(tags);
         when(tags.get(plugin.itemKey, PersistentDataType.STRING)).thenReturn("waystone");
-        when(tags.get(new NamespacedKey(plugin, "stone_data"), PersistentDataType.STRING))
-                .thenReturn(new StoneData(stone, Set.of(visitor)).encode());
         var scheduler = mock(BukkitScheduler.class);
         when(scheduler.runTask(eq(plugin), any(Runnable.class))).thenAnswer(call -> {
             queued.add(call.getArgument(1));
@@ -88,12 +87,17 @@ class PendingWaystoneTest {
         return block;
     }
 
-    private BlockPlaceEvent start() {
+    private BlockPlaceEvent start() { return start(stone); }
+
+    private BlockPlaceEvent start(Stone saved) {
+        var tags = item.getItemMeta().getPersistentDataContainer();
+        when(tags.get(new NamespacedKey(plugin, "stone_data"), PersistentDataType.STRING))
+                .thenReturn(new StoneData(saved, Set.of(visitor)).encode());
         var event = new BlockPlaceEvent(base, mock(BlockState.class), base, item, player, true, EquipmentSlot.HAND);
         plugin.place(event);
         plugin.protectSpace(event);
         assertFalse(event.isCancelled());
-        assertEquals(stone, placing.get(stone.id()));
+        assertEquals(saved, placing.get(saved.id()));
         return event;
     }
 
@@ -107,6 +111,56 @@ class PendingWaystoneTest {
         assertTrue(plugin.discoveries.get(visitor).contains(stone.id()));
         assertTrue(plugin.discoveries.get(player.getUniqueId()).contains(stone.id()));
         assertTrue(placing.isEmpty());
+    }
+
+    @Test void replacingAnotherPlayersPrivateStoneDoesNotGrantLatentAccess() {
+        UUID placer = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(placer);
+        when(player.isOnline()).thenReturn(true);
+        Stone restricted = stone.visibility(true);
+        start(restricted);
+        queued.getFirst().run();
+
+        assertEquals(restricted, plugin.stones.get(stone.id()));
+        assertEquals(Map.of(visitor, Set.of(stone.id())), plugin.discoveries);
+        assertFalse(plugin.known(player, restricted.visibility(false)));
+        verifyNoInteractions(dialogs);
+    }
+
+    @Test void replacementOfASharedStoneActivatesThePlacerWithoutOfferingOwnerControls() {
+        UUID placer = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(placer);
+        when(player.isOnline()).thenReturn(true);
+        start();
+        queued.getFirst().run();
+
+        assertTrue(plugin.known(player, stone));
+        assertEquals(stone.owner(), plugin.stones.get(stone.id()).owner());
+        verifyNoInteractions(dialogs);
+    }
+
+    @Test void administratorReplacingAPrivateStoneCanManageWithoutDiscoveringIt() {
+        UUID administrator = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(administrator);
+        when(player.isOnline()).thenReturn(true);
+        doReturn(true).when(plugin).permission(player, "lumistones.admin");
+        Stone restricted = stone.visibility(true);
+        start(restricted);
+        queued.getFirst().run();
+
+        verify(dialogs).manage(player, restricted);
+        assertEquals(Map.of(visitor, Set.of(stone.id())), plugin.discoveries);
+    }
+
+    @Test void privateOwnerStillActivatesAndManagesTheReplacedStone() {
+        when(player.isOnline()).thenReturn(true);
+        Stone restricted = stone.visibility(true);
+        start(restricted);
+        queued.getFirst().run();
+
+        assertTrue(plugin.known(player, restricted));
+        assertEquals(Set.of(stone.owner(), visitor), plugin.discoveries.keySet());
+        verify(dialogs).manage(player, restricted);
     }
 
     @Test void theSavedHeightIsReservedEvenWhenSpacingIsDisabled() {

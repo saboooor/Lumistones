@@ -77,6 +77,14 @@ class TravelWarmupTest {
         verify(player, never()).giveExpLevels(anyInt());
     }
 
+    @Test void addingMoneyToACheaperXpPriceRequiresANewSelectionBeforeLoadingChunks() {
+        doReturn(new Cost(2, 0), new Cost(1, 3.5)).when(plugin).travelCost(player, target, false);
+        startTravel().run();
+        verify(world, never()).getChunkAt(anyInt(), anyInt());
+        verify(player).sendMessage(contains("cost increased"));
+        verify(player, never()).giveExpLevels(anyInt());
+    }
+
     @Test void privacyIsRecheckedAfterWarmup() {
         Runnable finish = startTravel();
         plugin.stones.put(target.id(), target.visibility(true));

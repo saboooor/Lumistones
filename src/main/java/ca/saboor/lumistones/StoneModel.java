@@ -127,7 +127,7 @@ final class StoneModel {
         return entity;
     }
     static void updateVisibility(Lumistones plugin, Player player, Stone stone, List<TextDisplay> entities) {
-        boolean visible = plugin.known(player, stone);
+        boolean visible = plugin.canSeeOverlays(player, stone);
         for (TextDisplay entity : entities) {
             if (!entity.isValid()) continue;
             if (visible) player.showEntity(plugin, entity);

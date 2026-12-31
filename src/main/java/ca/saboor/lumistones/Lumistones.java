@@ -27,6 +27,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     final WorldDiscoveries worldDiscoveries = new WorldDiscoveries();
     private final Map<UUID, Session> sessions = new HashMap<>();
     private final Map<UUID, Long> cooldowns = new HashMap<>();
+    private long nextCooldownCleanup;
     private final Map<UUID, PendingTravel> pending = new HashMap<>();
     NamespacedKey entityKey, itemKey;
     private boolean dataLoaded;
@@ -37,7 +38,16 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     private BedrockForms bedrockForms;
     private final Set<UUID> retrieving = new HashSet<>();
     private final Map<UUID, Stone> placing = new HashMap<>();
-    private record PendingTravel(UUID token, BukkitTask task) {}
+    private static final class PendingTravel {
+        final UUID token;
+        final BukkitTask task;
+        boolean completing;
+
+        PendingTravel(UUID token, BukkitTask task) {
+            this.token = token;
+            this.task = task;
+        }
+    }
     record BlockKey(UUID worldId, int x, int y, int z) {
         static BlockKey from(Block block) { return new BlockKey(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ()); }
     }
@@ -66,7 +76,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks()) model.reconcile(chunk);
     }
     @Override public void onDisable() {
-        pending.values().forEach(trip -> trip.task().cancel()); pending.clear();
+        pending.values().forEach(trip -> trip.task.cancel()); pending.clear();
         save();
         if (flightZones != null) flightZones.disable();
         if (model != null) for (World world : Bukkit.getWorlds()) for (Chunk chunk : world.getLoadedChunks()) {
@@ -79,13 +89,15 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         var section = DataFiles.section(data, "stones");
         if (section != null) for (String id : section.getKeys(false)) try {
             String root = "stones." + id + ".";
+            // Before the private flag existed, public did not represent a global upgrade.
+            boolean global = DataFiles.flag(data, root + "public") && data.contains(root + "private");
             Stone stone = new Stone(DataFiles.uuid(id, "stones"), DataFiles.uuid(data.get(root + "owner"), root + "owner"),
                     DataFiles.uuid(data.get(root + "world"), root + "world"), DataFiles.coordinate(data, root + "x"),
                     DataFiles.coordinate(data, root + "y"), DataFiles.coordinate(data, root + "z"),
                     data.getString(root + "name", "Waystone"), DataFiles.flag(data, root + "private"),
                     bodyMaterial(data.getString(root + "body-block", "POLISHED_ANDESITE")),
                     Math.min(16, DataFiles.dimension(data, root + "anchor-height", anchorHeight())),
-                    DataFiles.flag(data, root + "owner-head"), DataFiles.flag(data, root + "public"),
+                    DataFiles.flag(data, root + "owner-head"), global,
                     data.getString(root + "menu-icon", "TRAVEL"));
             if (stones.putIfAbsent(stone.id(), stone) != null) throw new IllegalStateException("Duplicate stone ID");
         } catch (RuntimeException e) { throw new IllegalStateException("Invalid waystone record " + id + "; refusing to overwrite data", e); }
@@ -239,9 +251,11 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
             createAnchors(placedStone);
             stones.put(placedStone.id(), placedStone);
             for (UUID discoverer : placement.discoverers()) discoveries.computeIfAbsent(discoverer, ignored -> new HashSet<>()).add(placedStone.id());
-            discoveries.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(placedStone.id());
+            // Restoring an item keeps its owner. The placer may be a different player.
+            recordActivation(player, placedStone);
             save();
-            model.spawn(placedStone); if (player.isOnline()) dialogs.manage(player, placedStone);
+            model.spawn(placedStone);
+            if (player.isOnline() && owner(player, placedStone)) dialogs.manage(player, placedStone);
         });
     }
     private Stone occupied(Block block) {
@@ -321,14 +335,28 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (!getConfig().getBoolean("scroll.enabled")) { tell(player, "Warp scrolls are disabled."); return; }
         if (permission(player, "lumistones.use")) dialogs.destinations(player, null, true);
     }
+    private boolean recordActivation(Player player, Stone stone) {
+        if (!canUse(player, stone)) return false;
+        return discoveries.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(stone.id());
+    }
     void activate(Player player, Stone stone) {
-        if (discoveries.computeIfAbsent(player.getUniqueId(), ignored -> new HashSet<>()).add(stone.id())) {
+        if (recordActivation(player, stone)) {
             save(); model.refresh(player, stone); tell(player, "Activated " + stone.name() + "."); player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1, 1);
         }
     }
     boolean canUse(Player player, Stone stone) { return !stone.privateAccess() || stone.owner().equals(player.getUniqueId()); }
     boolean known(Player player, Stone stone) { return worldDiscovered(player, stone.world()) && listed(player, stone); }
-    boolean listed(Player player, Stone stone) { return canUse(player, stone) && (stone.publicAccess() && getConfig().getBoolean("waystones.public.enabled", false) || discoveries.getOrDefault(player.getUniqueId(), Set.of()).contains(stone.id())); }
+    private boolean activated(Player player, Stone stone) {
+        return discoveries.getOrDefault(player.getUniqueId(), Set.of()).contains(stone.id());
+    }
+    boolean listed(Player player, Stone stone) {
+        return canUse(player, stone) && (activated(player, stone)
+                || stone.publicAccess() && getConfig().getBoolean("waystones.public.enabled", false));
+    }
+    boolean canSeeOverlays(Player player, Stone stone) {
+        // Global travel bypasses activation, but labels and runes still require a personal visit.
+        return canUse(player, stone) && activated(player, stone) && worldDiscovered(player, stone.world());
+    }
     boolean owner(Player player, Stone stone) { return stone.owner().equals(player.getUniqueId()) || permission(player, "lumistones.admin"); }
     boolean near(Player player, Stone stone) {
         if (!stone.world().equals(player.getWorld().getUID())) return false;
@@ -383,34 +411,18 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (!getConfig().getBoolean("teleport.cross-world") && !target.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
         if (target.location().getWorld() == null) { tell(player, "The destination world is unavailable."); return; }
         if (player.isInsideVehicle() || player.isGliding()) { tell(player, "Dismount and stop gliding before travelling."); return; }
-        if (!EconomyPayment.affordable(player, travelCost(player, target, session.scroll()))) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
+        Cost quoted = travelCost(player, target, session.scroll());
+        if (!EconomyPayment.affordable(player, quoted)) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
         Location start = player.getLocation(); sessions.remove(player.getUniqueId());
         long warmup = Math.clamp(getConfig().getLong("teleport.warmup-seconds"), 0, 60);
         BukkitTask task = Bukkit.getScheduler().runTaskLater(this, () -> {
             PendingTravel trip = pending.get(player.getUniqueId());
-            if (trip == null || !trip.token().equals(session.token())) return;
-            pending.remove(player.getUniqueId());
-            // A retrieved stone keeps its ID when placed at a different destination.
-            Stone current = stones.get(target.id());
-            if (current == null || !target.world().equals(current.world()) || target.x() != current.x()
-                    || target.y() != current.y() || target.z() != current.z()
-                    || !player.isOnline() || player.isInsideVehicle() || player.isGliding()
-                    || !permission(player, "lumistones.use") || !validSource(player, session)
-                    || player.getWorld() != start.getWorld() || player.getLocation().distanceSquared(start) > .04
-                    || !known(player, current)) { tell(player, "Teleport cancelled."); return; }
-            if (!getConfig().getBoolean("teleport.cross-world") && !current.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
-            if (!worldEnabled(current.location().getWorld())) { tell(player, "The destination world is disabled."); return; }
-            Location destination = safeLanding(current, player);
-            if (destination == null) { tell(player, "The destination has no safe landing space."); return; }
-            Cost cost = travelCost(player, current, session.scroll());
-            if (!EconomyPayment.affordable(player, cost)) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
-            // Bukkit teleport is cancellable; charge only after it succeeds.
-            ItemStack paymentScroll = session.scroll() ? player.getInventory().getItemInMainHand() : null;
-            if (TravelPayment.complete(player, destination, cost, paymentScroll)) {
-                cooldowns.put(player.getUniqueId(), System.currentTimeMillis() + Math.max(0, getConfig().getLong("teleport.cooldown-seconds")) * 1000);
-                effects.arrived(player, start, current.name());
-                playTeleportSound(current.location().add(.5, .5, .5)); tell(player, "Arrived at " + current.name() + ".");
-            } else tell(player, "Teleport was cancelled.");
+            if (trip == null || trip.completing || !trip.token.equals(session.token())) return;
+            try {
+                finishTravel(player, session, target, start, quoted, trip);
+            } finally {
+                pending.remove(player.getUniqueId(), trip);
+            }
         }, Math.max(1, warmup * 20));
         pending.put(player.getUniqueId(), new PendingTravel(session.token(), task));
         if (warmup > 0) {
@@ -418,6 +430,44 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                     .append(Component.text("[/ls cancel]", NamedTextColor.YELLOW)
                             .clickEvent(ClickEvent.runCommand("/lumistones cancel " + session.token()))));
         }
+    }
+    private void finishTravel(Player player, Session session, Stone target, Location start, Cost quoted, PendingTravel trip) {
+        // A retrieved stone keeps its ID when placed at a different destination.
+        Stone current = stones.get(target.id());
+        if (current == null || !target.world().equals(current.world()) || target.x() != current.x()
+                || target.y() != current.y() || target.z() != current.z()
+                || !player.isOnline() || player.isInsideVehicle() || player.isGliding()
+                || !permission(player, "lumistones.use") || !validSource(player, session)
+                || player.getWorld() != start.getWorld() || player.getLocation().distanceSquared(start) > .04
+                || !known(player, current)) { tell(player, "Teleport cancelled."); return; }
+        if (!getConfig().getBoolean("teleport.cross-world") && !current.world().equals(player.getWorld().getUID())) { tell(player, "Cross-world travel is disabled."); return; }
+        if (!worldEnabled(current.location().getWorld())) { tell(player, "The destination world is disabled."); return; }
+        Cost cost = travelCost(player, current, session.scroll());
+        if (cost.levels() > quoted.levels() || cost.money() > quoted.money()) {
+            tell(player, "The travel cost increased to " + cost.label() + ". Select the destination again to confirm.");
+            return;
+        }
+        if (!EconomyPayment.affordable(player, cost)) { tell(player, "You cannot pay this cost. Check your XP, balance, and economy provider."); return; }
+        Location destination = safeLanding(current, player);
+        if (destination == null) { tell(player, "The destination has no safe landing space."); return; }
+        // Chunk loads and economy checks can run listeners that cancel or replace the trip.
+        if (pending.get(player.getUniqueId()) != trip) return;
+        // Keep the slot occupied while Bukkit dispatches the teleport and payment callbacks.
+        trip.completing = true;
+        ItemStack paymentScroll = session.scroll() ? player.getInventory().getItemInMainHand() : null;
+        if (TravelPayment.complete(player, destination, cost, paymentScroll, () -> startCooldown(player.getUniqueId()))) {
+            effects.arrived(player, start, current.name());
+            playTeleportSound(current.location().add(.5, .5, .5)); tell(player, "Arrived at " + current.name() + ".");
+        } else tell(player, "Teleport was cancelled.");
+    }
+    private void startCooldown(UUID player) {
+        long now = System.currentTimeMillis();
+        if (now >= nextCooldownCleanup) {
+            cooldowns.values().removeIf(expires -> expires <= now);
+            nextCooldownCleanup = now + 60_000;
+        }
+        long seconds = getConfig().getLong("teleport.cooldown-seconds");
+        if (seconds > 0) cooldowns.put(player, now + Math.min(seconds, (Long.MAX_VALUE - now) / 1000) * 1000);
     }
     private Location safeLanding(Stone stone, Player player) {
         World world = stone.location().getWorld(); if (world == null) return null;
@@ -429,11 +479,16 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                 Location location = stone.location().add(dx + .5, dy, dz + .5);
                 if (outsideLandingBounds(location)) continue;
                 Block feet = location.getBlock(), head = feet.getRelative(0, 1, 0), floor = feet.getRelative(0, -1, 0);
-                if (!feet.isEmpty() || !head.isEmpty() || !floor.getType().isSolid() || hazardous(floor.getType()) || reserved(feet) || reserved(head)) continue;
+                if (!feet.isEmpty() || !head.isEmpty() || !supportsLanding(floor) || reserved(feet) || reserved(head)) continue;
                 location.setYaw(player.getLocation().getYaw()); location.setPitch(player.getLocation().getPitch()); return location;
             }
         }
         return null;
+    }
+    private boolean supportsLanding(Block floor) {
+        Material material = floor.getType();
+        if (!material.isSolid() || hazardous(material)) return false;
+        return material.isOccluding() || TravelRules.supportsLanding(floor.getCollisionShape().getBoundingBoxes());
     }
     private boolean outsideLandingBounds(Location location) {
         World world = location.getWorld();
@@ -448,10 +503,17 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     }
     private boolean hazardous(Material material) { return material == Material.MAGMA_BLOCK || material == Material.CACTUS || material == Material.CAMPFIRE || material == Material.SOUL_CAMPFIRE || material == Material.POWDER_SNOW; }
     private void cancel(Player player) {
-        PendingTravel trip = pending.remove(player.getUniqueId());
-        if (trip != null) { trip.task().cancel(); tell(player, "Teleport interrupted."); }
+        PendingTravel trip = pending.get(player.getUniqueId());
+        if (trip == null || trip.completing) return;
+        pending.remove(player.getUniqueId());
+        trip.task.cancel();
+        tell(player, "Teleport interrupted.");
     }
-    @EventHandler(ignoreCancelled = true) public void move(PlayerMoveEvent event) {
+    // Teleports have a separate Bukkit handler list, even though they extend PlayerMoveEvent.
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void teleport(PlayerTeleportEvent event) {
+        move(event);
+    }
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void move(PlayerMoveEvent event) {
         if (event.getTo() != null && (event.getFrom().getWorld() != event.getTo().getWorld() || event.getFrom().distanceSquared(event.getTo()) > .0001)) cancel(event.getPlayer());
     }
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void hurt(EntityDamageEvent event) { if (event.getEntity() instanceof Player player) cancel(player); }
@@ -547,7 +609,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         if (args.length > 0 && args[0].equalsIgnoreCase("cancel")) {
             PendingTravel trip = pending.get(player.getUniqueId());
             if (trip == null) tell(player, "No teleport is in progress.");
-            else if (args.length == 1 || args.length == 2 && trip.token().toString().equals(args[1])) cancel(player);
+            else if (trip.completing) tell(player, "The teleport is already completing.");
+            else if (args.length == 1 || args.length == 2 && trip.token.toString().equals(args[1])) cancel(player);
             else tell(player, "That teleport is no longer in progress.");
             return true;
         }
