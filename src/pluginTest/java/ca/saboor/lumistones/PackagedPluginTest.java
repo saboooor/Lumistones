@@ -86,6 +86,50 @@ class PackagedPluginTest {
         return id;
     }
 
+    @Test void disableDuringWarmupAndReenableReloadsSavedStonesWithoutResumingTravel() throws Exception {
+        String id = readyForTravel();
+        var origin = player.getLocation();
+        command("tp", id);
+        server.getPluginManager().disablePlugin(plugin);
+        assertTrue(read(stones).contains("stones." + id));
+        enable();
+        configureCommandTravel();
+        server.getScheduler().performTicks(21);
+        assertEquals(origin, player.getLocation());
+        assertEquals(5, player.getLevel());
+        command("tp", id);
+        server.getScheduler().performTicks(21);
+        assertEquals(0, player.getLocation().distance(new Location(world, 129.5, 65, 128.5)), 0.01);
+        assertEquals(4, player.getLevel());
+    }
+
+    @Test void reenableHonoursRestoredBackupWithoutResurrectingOldRecords() throws Exception {
+        String id = readyForTravel();
+        server.getPluginManager().disablePlugin(plugin);
+        new YamlConfiguration().save(stones);
+        enable();
+        server.getPluginManager().disablePlugin(plugin);
+        var restored = read(stones);
+        assertFalse(restored.contains("stones." + id));
+        assertFalse(restored.getStringList("discoveries." + player.getUniqueId()).contains(id));
+    }
+
+    @Test void invalidVisitSectionCanBeRepairedAndEnabledWithoutDuplicateRecords() throws Exception {
+        var data = new YamlConfiguration();
+        String id = addStone(data, "Home", 128);
+        data.set("world-discoveries", "invalid");
+        data.save(stones);
+        String original = Files.readString(stones.toPath());
+        assertThrows(IllegalStateException.class, plugin::onEnable);
+        plugin.onDisable();
+        assertEquals(original, Files.readString(stones.toPath()));
+        data.set("world-discoveries", null);
+        data.save(stones);
+        enable();
+        server.getPluginManager().disablePlugin(plugin);
+        assertTrue(read(stones).contains("stones." + id));
+    }
+
     @Test void malformedLegacyVisibilityStillPreventsOverwritingTheSave() throws Exception {
         var data = new YamlConfiguration();
         String id = addStone(data, "Old Home", 128);

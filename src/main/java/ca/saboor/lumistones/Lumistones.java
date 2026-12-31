@@ -88,6 +88,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     }
     @Override public void onDisable() {
         pending.values().forEach(trip -> trip.task.cancel()); pending.clear();
+        sessions.clear();
+        placing.clear();
         if (stoneWriter != null) stoneWriter.close(true);
         if (generation != null) generation.disable();
         if (flightZones != null) flightZones.disable();
@@ -99,6 +101,8 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
     private void load() {
         File file = new File(getDataFolder(), "stones.yml");
         YamlConfiguration data = DataFiles.read(file);
+        // A plugin manager can enable the same instance after a restore or a failed startup.
+        Map<UUID, Stone> loaded = new LinkedHashMap<>();
         var section = DataFiles.section(data, "stones");
         if (section != null) for (String id : section.getKeys(false)) try {
             String root = "stones." + id + ".";
@@ -112,11 +116,15 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
                     Math.min(16, DataFiles.dimension(data, root + "anchor-height", anchorHeight())),
                     DataFiles.flag(data, root + "owner-head"), global,
                     data.getString(root + "menu-icon", "TRAVEL"));
-            if (stones.putIfAbsent(stone.id(), stone) != null) throw new IllegalStateException("Duplicate stone ID");
+            if (loaded.putIfAbsent(stone.id(), stone) != null) throw new IllegalStateException("Duplicate stone ID");
         } catch (RuntimeException e) { throw new IllegalStateException("Invalid waystone record " + id + "; refusing to overwrite data", e); }
-        discoveries.putAll(DataFiles.discoveries(data, "discoveries"));
+        var activations = DataFiles.discoveries(data, "discoveries");
         worldDiscoveries.load(data);
-        // Never install a writer until every section has passed validation.
+        // Replace the live index and install its writer only after validating every section.
+        stones.clear();
+        stones.putAll(loaded);
+        discoveries.clear();
+        discoveries.putAll(activations);
         stoneWriter = new DataFiles.Writer(this, file, this::stoneSnapshot);
     }
     private void save() {
@@ -263,6 +271,7 @@ public final class Lumistones extends JavaPlugin implements Listener, CommandExe
         placing.put(placedStone.id(), placedStone);
         Material placedMaterial = event.getItemInHand().getType();
         Bukkit.getScheduler().runTask(this, () -> {
+            if (placing.get(placedStone.id()) != placedStone) return;
             placing.remove(placedStone.id());
             if (event.isCancelled() || !event.canBuild() || block.getType() != placedMaterial) return;
             createAnchors(placedStone);

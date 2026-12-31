@@ -42,6 +42,7 @@ class PendingWaystoneTest {
         doReturn(true).when(plugin).isBlock(Material.BRICKS);
         doNothing().when(plugin).createAnchors(any());
         for (var entry : Map.of("stones", new LinkedHashMap<>(), "placing", placing,
+                "sessions", new HashMap<>(), "pending", new HashMap<>(),
                 "discoveries", new HashMap<>(), "model", mock(StoneModel.class), "dialogs", dialogs).entrySet()) {
             var field = Lumistones.class.getDeclaredField(entry.getKey());
             field.setAccessible(true);
@@ -99,6 +100,19 @@ class PendingWaystoneTest {
         assertFalse(event.isCancelled());
         assertEquals(saved, placing.get(saved.id()));
         return event;
+    }
+
+    @Test void disabledPlacementCallbackCannotClaimTheNextReservationForTheSameStone() {
+        start();
+        plugin.onDisable();
+        assertTrue(placing.isEmpty());
+        start();
+        queued.getFirst().run();
+        assertTrue(plugin.stones.isEmpty());
+        assertEquals(stone, placing.get(stone.id()));
+        queued.getLast().run();
+        assertTrue(placing.isEmpty());
+        assertEquals(stone, plugin.stones.get(stone.id()));
     }
 
     @Test void pendingItemCannotBeMinedBeforeItsIdentityAndDiscoveriesAreRestored() {
